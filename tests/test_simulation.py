@@ -139,3 +139,21 @@ def test_value_saved_this_tick_non_negative():
     engine = SimulationEngine(size=20, seed=5, budget=5_000_000, resource_budget_per_turn=2)
     for result in run_n_ticks(engine, 30):
         assert result.value_saved_this_tick >= 0.0
+
+
+# --- Phase 9 integration smoke test ---
+
+def test_full_run_smoke():
+    """
+    100 ticks on size=80, seed=7 must complete without exception and produce
+    a nonzero final burned percentage. This is the spec-mandated end-to-end
+    integration test covering all engine modules simultaneously.
+    """
+    engine = SimulationEngine(size=80, seed=7, budget=5_000_000, resource_budget_per_turn=3)
+    for _ in range(100):
+        engine.step()
+    snap = engine.get_state_snapshot()
+    assert snap.total_burned_pct > 0.0, (
+        f"Expected nonzero burned pct after 100 ticks, got {snap.total_burned_pct}"
+    )
+    assert snap.tick == 100
