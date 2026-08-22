@@ -56,6 +56,13 @@ class EngineListener(QObject):
         self._defended_ids: set = set()
         self._lost_ids:     set = set()
 
+        self._prev_snapshot = None
+        self._curr_snapshot = None
+        self._prev_time = 0.0
+        self._curr_time = 0.0
+        self._curr_dirty_cells:    list[tuple[int, int]] = []
+        self._last_known_state:    list[list[str]] | None = None
+
     @Slot(object)
     def on_tick_ready(self, result) -> None:
         """Dispatched on the UI thread via AutoConnection queued call."""
@@ -67,42 +74,117 @@ class EngineListener(QObject):
     @Slot(object)
     def on_snapshot_ready(self, snapshot) -> None:
         """Store the latest snapshot (throttling intermediate frames)."""
-        self._latest_snapshot = snapshot
+        import time
+        now = time.perf_counter()
+        old_curr = self._curr_snapshot
+        self._prev_snapshot, self._prev_time = self._curr_snapshot, self._curr_time
+        self._curr_snapshot, self._curr_time = snapshot, now
 
-    @Slot()
-    def process_latest_snapshot(self) -> None:
-        """Pulled by the canvas render clock via AutoConnection."""
-        if getattr(self, '_latest_snapshot', None) is None:
-            return
-        snapshot = self._latest_snapshot
-        self._latest_snapshot = None
+        if self._last_known_state is None:
+            self._curr_dirty_cells = []
+        else:
+            sz = self._engine.size
+            self._curr_dirty_cells = [
+                (x, y)
+                for x in range(sz) for y in range(sz)
+                if self._last_known_state[x][y] != snapshot.grid[x][y].state
+            ]
+            
         sz = self._engine.size
-        all_coords = [(x, y) for x in range(sz) for y in range(sz)]
-        self._canvas.update_cell_state(all_coords, snapshot.grid)
-        self._canvas.update_quadtree(snapshot.active_quad_leaves)
-        self._canvas.update_wavefront(snapshot.grid)
-
-        for prop in snapshot.properties:
-            cell = snapshot.grid[prop.x][prop.y]
-            if cell.state == "defended":
-                self._defended_ids.add(prop.id)
-            elif cell.state in ("burning", "burned"):
-                if prop.id not in self._defended_ids:
-                    self._lost_ids.add(prop.id)
-
-        self._canvas.update_properties(
-            snapshot.properties, self._defended_ids, self._lost_ids
-        )
-
-        self._tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
-        self._right_panel.update_metrics(
-            snapshot.total_value_saved, snapshot.total_burned_pct, snapshot.is_burnout
-        )
+        self._last_known_state = [
+            [snapshot.grid[x][y].state for y in range(sz)]
+            for x in range(sz)
+        ]
+        
+        if self._prev_snapshot is None:
+            # bootstrap: nothing to interpolate from yet, apply directly once
+            self._apply_frame(snapshot, self._curr_dirty_cells, alpha=1.0, prev=None, is_new_snapshot=True)
+        else:
+            self._apply_frame(snapshot, self._curr_dirty_cells, alpha=0.0, prev=self._prev_snapshot, is_new_snapshot=True)
+            
         self._sparkline.push_data(
             snapshot.total_value_saved, snapshot.total_burned_pct
         )
-        if snapshot.wind:
-            self._telemetry.update_wind(snapshot.wind.direction_deg)
+
+    @Slot()
+    def process_render_frame(self) -> None:
+        """Pulled by the canvas render clock via AutoConnection."""
+        if self._curr_snapshot is None or self._prev_snapshot is None:
+            return
+        import time
+        now = time.perf_counter()
+        duration = max(self._curr_time - self._prev_time, 1e-3)
+        alpha = min(max((now - self._curr_time) / duration, 0.0), 1.0)
+        self._apply_frame(self._curr_snapshot, self._curr_dirty_cells, alpha, self._prev_snapshot, is_new_snapshot=False)
+
+    def _apply_frame(self, snapshot, dirty_cells, alpha, prev, is_new_snapshot: bool = False) -> None:
+        import time
+        t0 = time.perf_counter()
+        
+        if is_new_snapshot:
+            prev_tick = prev.tick if prev else snapshot.tick
+            self._canvas.set_dirty_cells(dirty_cells, snapshot.grid, prev_tick, snapshot.tick)
+            
+            t1 = time.perf_counter()
+            self._canvas.update_quadtree(snapshot.active_quad_leaves)
+            
+            t2 = time.perf_counter()
+            self._canvas.update_wavefront(snapshot.grid)
+            
+            t3 = time.perf_counter()
+            for prop in snapshot.properties:
+                cell = snapshot.grid[prop.x][prop.y]
+                if cell.state == "defended":
+                    self._defended_ids.add(prop.id)
+                elif cell.state in ("burning", "burned"):
+                    if prop.id not in self._defended_ids:
+                        self._lost_ids.add(prop.id)
+
+            self._canvas.update_properties(
+                snapshot.properties, self._defended_ids, self._lost_ids
+            )
+
+            if snapshot.wind:
+                self._telemetry.update_wind(snapshot.wind.direction_deg)
+                
+            t4 = time.perf_counter()
+        else:
+            # Not a new snapshot, so only terrain alpha changes (handled by set_render_alpha)
+            t1 = t2 = t3 = t4 = time.perf_counter()
+                
+            # Unrelated fix from Phase 6: Use engine worker's actual speed or default, we'll just keep the 0.4 fix if convenient.
+            # Assuming we can just leave it as snapshot.tick * 0.4 for now or pass actual dt.
+            
+        self._canvas.set_render_alpha(alpha)
+        
+        prev_saved  = prev.total_value_saved  if prev else snapshot.total_value_saved
+        prev_burned = prev.total_burned_pct   if prev else snapshot.total_burned_pct
+        tw_saved  = prev_saved  + (snapshot.total_value_saved - prev_saved)  * alpha
+        tw_burned = prev_burned + (snapshot.total_burned_pct  - prev_burned) * alpha
+        self._right_panel.update_metrics(tw_saved, tw_burned, snapshot.is_burnout)
+        
+        self._tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
+        
+        t5 = time.perf_counter()
+        
+        if not hasattr(self, '_timing_accum'):
+            self._timing_accum = [0.0, 0.0, 0.0, 0.0, 0.0]
+            self._timing_count = 0
+            self._last_timing_print = t0
+            
+        self._timing_accum[0] += (t1 - t0)
+        self._timing_accum[1] += (t2 - t1)
+        self._timing_accum[2] += (t3 - t2)
+        self._timing_accum[3] += (t4 - t3)
+        self._timing_accum[4] += (t5 - t4)
+        self._timing_count += 1
+        
+        if t0 - self._last_timing_print >= 1.0:
+            avg = [v / self._timing_count * 1000 for v in self._timing_accum]
+            print(f"[apply_frame] {self._timing_count} frames: terrain={avg[0]:.2f}ms, quadtree={avg[1]:.2f}ms, wavefront={avg[2]:.2f}ms, prop/fb={avg[3]:.2f}ms, tween={avg[4]:.2f}ms")
+            self._timing_accum = [0.0, 0.0, 0.0, 0.0, 0.0]
+            self._timing_count = 0
+            self._last_timing_print = t0
 
 
 def main() -> None:
@@ -157,7 +239,7 @@ def main() -> None:
     listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel, telemetry_panel)
     worker.tick_ready.connect(listener.on_tick_ready)
     worker.snapshot_ready.connect(listener.on_snapshot_ready)
-    canvas.before_paint.connect(listener.process_latest_snapshot)
+    canvas.before_paint.connect(listener.process_render_frame)
 
     # --- RightControlPanel → worker (signal-to-signal, safe from UI thread) ---
     right_panel.play_clicked.connect(worker.start_requested)
@@ -206,7 +288,7 @@ def main() -> None:
             right_panel.play_clicked.disconnect(worker.start_requested)
             right_panel.pause_clicked.disconnect(worker.pause_requested)
             right_panel.speed_changed.disconnect(worker.speed_changed)
-            canvas.before_paint.disconnect(listener.process_latest_snapshot)
+            canvas.before_paint.disconnect(listener.process_render_frame)
         except Exception:
             pass
             
@@ -216,7 +298,7 @@ def main() -> None:
         listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel, telemetry_panel)
         worker.tick_ready.connect(listener.on_tick_ready)
         worker.snapshot_ready.connect(listener.on_snapshot_ready)
-        canvas.before_paint.connect(listener.process_latest_snapshot)
+        canvas.before_paint.connect(listener.process_render_frame)
         
         right_panel.play_clicked.connect(worker.start_requested)
         right_panel.pause_clicked.connect(worker.pause_requested)

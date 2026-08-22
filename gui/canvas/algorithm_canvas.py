@@ -87,9 +87,12 @@ class AlgorithmCanvas(QWidget):
         self._terrain.init(grid)
         self._last_grid = grid
 
-    def update_cell_state(self, dirty_cells: list, grid: list) -> None:
-        self._terrain.update_cells(dirty_cells, grid)
+    def set_dirty_cells(self, dirty_cells: list, grid: list, prev_tick: int, curr_tick: int) -> None:
+        self._terrain.set_dirty_cells(dirty_cells, grid, prev_tick, curr_tick)
         self._last_grid = grid
+
+    def set_render_alpha(self, alpha: float) -> None:
+        self._render_alpha = alpha
 
     def update_quadtree(self, leaves: list) -> None:
         self._quadtree.update(leaves)
@@ -135,6 +138,7 @@ class AlgorithmCanvas(QWidget):
         # Advance all animation state
         self._terrain.tick(dt)
         self._quadtree.tick(dt)
+        self._wavefront.tick(dt)
         self._property.tick(dt)
         self._firebreak.tick(dt)
 
@@ -148,11 +152,13 @@ class AlgorithmCanvas(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing,     False)
             painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
+            alpha = getattr(self, '_render_alpha', 1.0)
+            
             # Layers 1–2: terrain + cell-state rasters
-            self._terrain.paint_base(painter, w, h)
+            self._terrain.paint_base(painter, w, h, alpha)
 
             # Layer 3: fire glow (on top of raster, before vector layers)
-            self._terrain.paint_fire_glow(painter, w, h)
+            self._terrain.paint_fire_glow(painter, w, h, alpha)
 
             # Enable antialiasing for all vector layers
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

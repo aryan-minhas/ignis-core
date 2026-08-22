@@ -50,6 +50,8 @@ class TerrainLayer:
         self._burn_age       = np.zeros((grid_size, grid_size), dtype=np.uint8)
         self._burning_cells: list[tuple[int, int]] = []
         self._fire_pulse     = PulseTween(_GLOW_PULSE_PERIOD)
+        self._igniting_cells: list[tuple[int, int, float, QColor, QColor]] = []
+        self._fading_cells:   list[tuple[int, int, QColor, QColor]] = []
 
     # ------------------------------------------------------------------
     # Data updates
@@ -70,40 +72,61 @@ class TerrainLayer:
         self._cell_image    = self._to_qimage(cell_buf)
         self._cell_pixmap   = QPixmap.fromImage(self._cell_image)
         self._burning_cells = []
+        self._igniting_cells = []
+        self._fading_cells = []
 
-    def update_cells(self, dirty: list[tuple[int, int]], grid: list) -> None:
+    def set_dirty_cells(self, dirty: list[tuple[int, int]], grid: list, prev_tick: int, curr_tick: int) -> None:
         if self._cell_rgb is None:
             return
+            
+        for x, y, _, _, target in self._igniting_cells:
+            self._cell_rgb[y, x] = [target.red(), target.green(), target.blue()]
+        for x, y, _, target in self._fading_cells:
+            self._cell_rgb[y, x] = [target.red(), target.green(), target.blue()]
+            
+        self._igniting_cells = []
+        self._fading_cells = []
+        burning = []
+        
         sz = self._size
-        burning: list[tuple[int, int]] = []
         for x, y in dirty:
             if not (0 <= x < sz and 0 <= y < sz):
                 continue
-            cell  = grid[x][y]
+            cell = grid[x][y]
             state = cell.state
+            
+            old_r, old_g, old_b = self._cell_rgb[y, x]
+            start_color = QColor(old_r, old_g, old_b)
+            
             if state == "unburned":
                 tc = terrain_cell_color(cell)
-                self._cell_rgb[y, x] = [tc.red(), tc.green(), tc.blue()]
                 self._burn_age[x, y] = 0
+                self._fading_cells.append((x, y, start_color, tc))
             elif state == "burning":
+                is_newly_burning = (self._burn_age[x, y] == 0)
                 self._burn_age[x, y] = min(self._burn_age[x, y] + 1, _BURN_INTENSITY_CAP)
-                t     = self._burn_age[x, y] / _BURN_INTENSITY_CAP
-                color = _lerp_color(Colors.FIRE_IGNITION, Colors.FIRE_PEAK, t)
-                self._cell_rgb[y, x] = [color.red(), color.green(), color.blue()]
+                t = self._burn_age[x, y] / _BURN_INTENSITY_CAP
+                target_color = _lerp_color(Colors.FIRE_IGNITION, Colors.FIRE_PEAK, t)
                 burning.append((x, y))
+                
+                if is_newly_burning and cell.arrival_time is not None:
+                    denom = max(curr_tick - prev_tick, 1e-6)
+                    local_threshold = max(0.0, min(1.0, (cell.arrival_time - prev_tick) / denom))
+                    self._igniting_cells.append((x, y, local_threshold, start_color, target_color))
+                else:
+                    self._fading_cells.append((x, y, start_color, target_color))
             elif state == "burned":
-                c = Colors.FIRE_EMBER
-                self._cell_rgb[y, x] = [c.red(), c.green(), c.blue()]
+                self._fading_cells.append((x, y, start_color, Colors.FIRE_EMBER))
             elif state == "defended":
                 tc = terrain_cell_color(cell)
                 dn = Colors.DEFEND_NEON
-                self._cell_rgb[y, x] = [
-                    int(tc.red()   * 0.4 + dn.red()   * 0.6),
+                target_color = QColor(
+                    int(tc.red() * 0.4 + dn.red() * 0.6),
                     int(tc.green() * 0.4 + dn.green() * 0.6),
-                    int(tc.blue()  * 0.4 + dn.blue()  * 0.6),
-                ]
-        self._cell_image    = self._to_qimage(self._cell_rgb)
-        self._cell_pixmap   = QPixmap.fromImage(self._cell_image)
+                    int(tc.blue() * 0.4 + dn.blue() * 0.6)
+                )
+                self._fading_cells.append((x, y, start_color, target_color))
+                
         self._burning_cells = burning
 
     # ------------------------------------------------------------------
@@ -117,13 +140,32 @@ class TerrainLayer:
     # Paint
     # ------------------------------------------------------------------
 
-    def paint_base(self, painter: QPainter, w: int, h: int) -> None:
+    def paint_base(self, painter: QPainter, w: int, h: int, alpha: float = 1.0) -> None:
+        if self._cell_rgb is not None and (self._igniting_cells or self._fading_cells):
+            import math
+            def in_out_sine(t: float) -> float:
+                return -(math.cos(math.pi * t) - 1.0) / 2.0
+                
+            for x, y, thresh, start, target in self._igniting_cells:
+                ramp_width = 0.15
+                progress = max(0.0, min(1.0, (alpha - thresh) / ramp_width))
+                eased = in_out_sine(progress)
+                c = _lerp_color(start, target, eased)
+                self._cell_rgb[y, x] = [c.red(), c.green(), c.blue()]
+                
+            for x, y, start, target in self._fading_cells:
+                c = _lerp_color(start, target, alpha)
+                self._cell_rgb[y, x] = [c.red(), c.green(), c.blue()]
+                
+            self._cell_image = self._to_qimage(self._cell_rgb)
+            self._cell_pixmap = QPixmap.fromImage(self._cell_image)
+
         if self._terrain_pixmap:
             painter.drawPixmap(QRectF(0, 0, w, h), self._terrain_pixmap, QRectF())
         if self._cell_pixmap:
             painter.drawPixmap(QRectF(0, 0, w, h), self._cell_pixmap, QRectF())
 
-    def paint_fire_glow(self, painter: QPainter, w: int, h: int) -> None:
+    def paint_fire_glow(self, painter: QPainter, w: int, h: int, alpha: float = 1.0) -> None:
         if not self._burning_cells:
             return
         sz   = self._size
