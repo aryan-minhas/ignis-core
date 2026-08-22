@@ -77,12 +77,26 @@ class BootOverlay(QWidget):
 
     def _schedule_lines(self) -> None:
         from gui.design_tokens import Motion
+        from PySide6.QtCore import QPropertyAnimation
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
         delay = 200  # ms before first line
         stagger = 280
 
+        self._line_anims = []
+
         def reveal(index: int) -> None:
             if index < len(self._labels):
-                self._labels[index].setVisible(True)
+                lbl = self._labels[index]
+                lbl.setVisible(True)
+                effect = QGraphicsOpacityEffect(lbl)
+                lbl.setGraphicsEffect(effect)
+                anim = QPropertyAnimation(effect, b"opacity", lbl)
+                anim.setDuration(Motion.BOOT_LINE_IN.duration_ms)
+                anim.setEasingCurve(Motion.BOOT_LINE_IN.easing)
+                anim.setStartValue(0.0)
+                anim.setEndValue(1.0)
+                anim.start()
+                self._line_anims.append(anim)
 
         for i in range(len(self._labels)):
             QTimer.singleShot(delay + i * stagger, lambda idx=i: reveal(idx))
@@ -257,13 +271,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         if self._worker_thread is not None and self._worker_thread.isRunning():
-            # Ask the worker to stop gracefully, then block until done.
-            # The worker's internal timer fires on its own thread, so we
-            # cannot call stop() directly — we emit the stop signal.
-            if self._worker is not None and hasattr(self._worker, "stop_requested"):
-                self._worker.stop_requested.emit()
+            # Emit shutdown_requested to the worker thread. It will stop its internal
+            # timer cleanly, then call quit() on its own thread.
+            if self._worker is not None and hasattr(self._worker, "shutdown_requested"):
+                self._worker.shutdown_requested.emit()
+            else:
+                self._worker_thread.quit()
 
-            self._worker_thread.quit()
             finished = self._worker_thread.wait(5000)  # 5-second grace period
             if not finished:
                 print("[MainWindow] WARNING: worker thread did not exit cleanly in 5s")

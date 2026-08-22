@@ -34,6 +34,7 @@ class SimulationWorker(QObject):
     stop_requested   = Signal()
     step_requested   = Signal()
     speed_changed    = Signal(int)    # new interval in ms
+    shutdown_requested = Signal()     # clean shutdown
 
     def __init__(self, engine: SimulationEngine) -> None:
         super().__init__()
@@ -50,6 +51,7 @@ class SimulationWorker(QObject):
         self.stop_requested.connect(self._on_stop)
         self.step_requested.connect(self._on_step)
         self.speed_changed.connect(self._on_speed_changed)
+        self.shutdown_requested.connect(self._on_shutdown)
 
     # ------------------------------------------------------------------
     # Thread lifecycle
@@ -135,6 +137,15 @@ class SimulationWorker(QObject):
     def _on_speed_changed(self, interval_ms: int) -> None:
         if self._timer:
             self._timer.setInterval(max(50, interval_ms))
+
+    @Slot()
+    def _on_shutdown(self) -> None:
+        """Clean shutdown invoked from the main thread before exit."""
+        self._running = False
+        if self._timer:
+            self._timer.stop()
+        if self.thread():
+            self.thread().quit()
 
 
 def setup_worker(engine: SimulationEngine) -> tuple[SimulationWorker, QThread]:

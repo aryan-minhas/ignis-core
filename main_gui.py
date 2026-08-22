@@ -67,6 +67,7 @@ class EngineListener(QObject):
         all_coords = [(x, y) for x in range(sz) for y in range(sz)]
         self._canvas.update_cell_state(all_coords, snapshot.grid)
         self._canvas.update_quadtree(snapshot.active_quad_leaves)
+        self._canvas.update_wavefront(snapshot.grid)
 
         for prop in snapshot.properties:
             cell = snapshot.grid[prop.x][prop.y]
