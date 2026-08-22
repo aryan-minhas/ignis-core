@@ -4,23 +4,89 @@ Entry point for the IgnisCore GUI.
 Run as:
     python main_gui.py
 
-All worker→UI signal connections explicitly use QueuedConnection so
-the slots are always dispatched on the UI thread's event loop, regardless
-of whether the receiver is a QObject or a plain Python callable.
-
 Threading rule: engine.step() only ever runs inside
 SimulationWorker.run_tick() on the worker thread. The UI thread never
 calls engine code after thread.start().
+
+Worker → UI signal dispatch: EngineListener is a QObject that lives on
+the main thread. AutoConnection to its @Slot methods resolves to a
+QueuedConnection across threads, guaranteeing slots run on the UI event
+loop. Plain Python callables lack thread affinity, so QueuedConnection
+with them silently falls back to direct calls on the worker thread —
+this was the root cause of the QObject::setParent crash.
 """
 
 from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QObject, QTimer, Slot
 from PySide6.QtWidgets import QApplication
 
 # Qt6 enables high-DPI scaling automatically — no attribute flags needed
+
+
+class EngineListener(QObject):
+    """
+    QObject receiver that lives on the main (UI) thread.
+    Slots connected to SimulationWorker signals are dispatched here
+    via AutoConnection, which resolves to QueuedConnection across threads.
+    All widget/layout mutations are therefore safe.
+    """
+
+    def __init__(
+        self,
+        engine,
+        canvas,
+        tl_over,
+        tr_over,
+        sparkline,
+        log_panel,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._engine    = engine
+        self._canvas    = canvas
+        self._tl_over   = tl_over
+        self._tr_over   = tr_over
+        self._sparkline = sparkline
+        self._log_panel = log_panel
+        self._defended_ids: set = set()
+        self._lost_ids:     set = set()
+
+    @Slot(object)
+    def on_tick_ready(self, result) -> None:
+        """Dispatched on the UI thread via AutoConnection queued call."""
+        self._log_panel.append_entries(result.decisions_log)
+        self._sparkline.update()
+
+    @Slot(object)
+    def on_snapshot_ready(self, snapshot) -> None:
+        """Dispatched on the UI thread via AutoConnection queued call."""
+        sz = self._engine.size
+        all_coords = [(x, y) for x in range(sz) for y in range(sz)]
+        self._canvas.update_cell_state(all_coords, snapshot.grid)
+        self._canvas.update_quadtree(snapshot.active_quad_leaves)
+
+        for prop in snapshot.properties:
+            cell = snapshot.grid[prop.x][prop.y]
+            if cell.state == "defended":
+                self._defended_ids.add(prop.id)
+            elif cell.state in ("burning", "burned"):
+                if prop.id not in self._defended_ids:
+                    self._lost_ids.add(prop.id)
+
+        self._canvas.update_properties(
+            snapshot.properties, self._defended_ids, self._lost_ids
+        )
+
+        self._tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
+        self._tr_over.update_data(
+            snapshot.total_value_saved, snapshot.total_burned_pct
+        )
+        self._sparkline.push_data(
+            snapshot.total_value_saved, snapshot.total_burned_pct
+        )
 
 
 def main() -> None:
@@ -34,7 +100,7 @@ def main() -> None:
     bg = Colors.BG_BASE.name()
     app.setStyleSheet(f"QMainWindow, QWidget {{ background-color: {bg}; }}")
 
-    # --- Build engine on the main thread before handing it to the worker ---
+    # --- Engine ---
     from igniscore.simulation import SimulationEngine
     engine = SimulationEngine(
         size=80, seed=42, budget=5_000_000, resource_budget_per_turn=3
@@ -66,61 +132,23 @@ def main() -> None:
     worker, thread = setup_worker(engine)
     window.attach_worker(worker, thread)
 
-    # Mutable UI state (only touched on the UI thread, in the queued slots below)
-    defended_ids: set = set()
-    lost_ids:     set = set()
+    # --- EngineListener lives on the main thread ---
+    # AutoConnection to its @Slot methods resolves to QueuedConnection
+    # because the listener's thread affinity != worker's thread.
+    listener = EngineListener(engine, canvas, tl_over, tr_over, sparkline, log_panel)
+    worker.tick_ready.connect(listener.on_tick_ready)
+    worker.snapshot_ready.connect(listener.on_snapshot_ready)
 
-    # ------------------------------------------------------------------
-    # Worker signal receivers — MUST use Qt.ConnectionType.QueuedConnection
-    # because the receivers are plain Python callables (not QObjects).
-    # Without this, AutoConnection calls them directly on the worker thread,
-    # causing cross-thread widget creation / reparenting crashes.
-    # ------------------------------------------------------------------
-
-    def on_tick_ready(result) -> None:
-        """Runs on the UI thread (queued). Forwards log entries to panel."""
-        log_panel.append_entries(result.decisions_log)
-        sparkline.update()
-
-    def on_snapshot_ready(snapshot) -> None:
-        """Runs on the UI thread (queued). Updates all visual state."""
-        nonlocal defended_ids, lost_ids
-
-        # Build full dirty-cell list from the snapshot grid
-        sz = engine.size
-        all_coords = [(x, y) for x in range(sz) for y in range(sz)]
-        canvas.update_cell_state(all_coords, snapshot.grid)
-        canvas.update_quadtree(snapshot.active_quad_leaves)
-
-        for prop in snapshot.properties:
-            cell = snapshot.grid[prop.x][prop.y]
-            if cell.state == "defended":
-                defended_ids.add(prop.id)
-            elif cell.state in ("burning", "burned"):
-                if prop.id not in defended_ids:
-                    lost_ids.add(prop.id)
-        canvas.update_properties(snapshot.properties, defended_ids, lost_ids)
-
-        # Overlays
-        tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
-        tr_over.update_data(snapshot.total_value_saved, snapshot.total_burned_pct)
-        sparkline.push_data(snapshot.total_value_saved, snapshot.total_burned_pct)
-
-    # QueuedConnection forces dispatch on UI thread's event loop
-    _Q = Qt.ConnectionType.QueuedConnection
-    worker.tick_ready.connect(on_tick_ready,       _Q)
-    worker.snapshot_ready.connect(on_snapshot_ready, _Q)
-
-    # --- Sidebar → worker signal wiring (all direct signals, UI thread only) ---
+    # --- Sidebar → worker (signal-to-signal, safe from UI thread) ---
     sidebar.play_clicked.connect(worker.start_requested)
     sidebar.pause_clicked.connect(worker.pause_requested)
     sidebar.step_clicked.connect(worker.step_requested)
     sidebar.speed_changed.connect(worker.speed_changed)
 
-    # --- Initial panel layout after window has rendered ---
+    # --- Layout panels after window has a real size ---
     def do_initial_layout() -> None:
-        w = canvas.width()
-        h = canvas.height()
+        w  = canvas.width()
+        h  = canvas.height()
         sw = sidebar.width()
 
         tl_over.move(Spacing.MD, Spacing.MD)
@@ -138,13 +166,12 @@ def main() -> None:
             widget.show()
             widget.raise_()
 
-        # Kick the render clock so the canvas starts painting immediately
         canvas.update()
 
     window.show()
     QTimer.singleShot(80, do_initial_layout)
 
-    # Start the worker thread last — after all signal connections are established
+    # Start worker last — after all signal connections are in place
     thread.start()
 
     sys.exit(app.exec())
