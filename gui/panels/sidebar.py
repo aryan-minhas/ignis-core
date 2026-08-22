@@ -188,15 +188,16 @@ class RightControlPanel(QFrame):
         self._btn_state = "initial" # initial, running, burnout
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, Spacing.LG, 0, 0)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
         # =================================================================
         # HEADER (Always Visible)
         # =================================================================
         self._header = QWidget()
+        self._header.setStyleSheet(f"QWidget {{ background-color: {Colors.BG_PANEL.name()}; }}")
         hl = QVBoxLayout(self._header)
-        hl.setContentsMargins(Spacing.LG, 0, Spacing.LG, Spacing.SM)
+        hl.setContentsMargins(Spacing.LG, Spacing.LG, Spacing.LG, Spacing.SM)
         hl.setSpacing(Spacing.SM)
 
         # Metrics
@@ -358,6 +359,23 @@ class RightControlPanel(QFrame):
             self._cells_burned_title.show()
             self._cells_burned_value.setText(f"{burned_pct:.1f} %")
             self._cells_burned_value.show()
+
+    def set_ui_scale(self, scale: float) -> None:
+        self._val_saved_title.setFont(Fonts.mono(int(9 * scale)))
+        self._val_saved_value.setFont(Fonts.mono(int(22 * scale), QFont.Weight.Bold))
+        self._cells_burned_title.setFont(Fonts.mono(int(9 * scale)))
+        self._cells_burned_value.setFont(Fonts.mono(int(22 * scale), QFont.Weight.Bold))
+        self._start_stop_btn.setFont(Fonts.mono(int(12 * scale), QFont.Weight.Bold))
+        
+        # Scale the body text as well
+        self._speed_label.setFont(Fonts.mono(int(11 * scale)))
+        self._seed_spin.setFont(Fonts.mono(int(11 * scale)))
+        self._budget_label.setFont(Fonts.mono(int(11 * scale)))
+        self._rpt_spin.setFont(Fonts.mono(int(11 * scale)))
+        self._regen_btn.setFont(Fonts.ui(int(11 * scale)))
+        
+        # We also need to update the height of the header or adjustSize
+        self.adjustSize()
 
     def toggle_collapse(self) -> None:
         self._expanded = not self._expanded

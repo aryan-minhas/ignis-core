@@ -98,14 +98,14 @@ class LogEntry(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(Spacing.MD, 2, Spacing.MD, 2)
 
-        lbl = QLabel(text)
-        lbl.setFont(Fonts.mono(10))
-        lbl.setWordWrap(True)
-        lbl.setStyleSheet(f"color: {Colors.TEXT_PRIMARY.name()};")
-        p = lbl.palette()
-        p.setColor(lbl.foregroundRole(), Colors.TEXT_PRIMARY)
-        lbl.setPalette(p)
-        layout.addWidget(lbl)
+        self._lbl = QLabel(text)
+        self._lbl.setFont(Fonts.mono(10))
+        self._lbl.setWordWrap(True)
+        self._lbl.setStyleSheet(f"color: {Colors.TEXT_PRIMARY.name()};")
+        p = self._lbl.palette()
+        p.setColor(self._lbl.foregroundRole(), Colors.TEXT_PRIMARY)
+        self._lbl.setPalette(p)
+        layout.addWidget(self._lbl)
 
         # Left accent border via stylesheet
         border_color = color.name()
@@ -125,6 +125,9 @@ class LogEntry(QFrame):
         self._anim.setEndValue(1.0)
         self._anim.start()
 
+    def set_ui_scale(self, scale: float) -> None:
+        self._lbl.setFont(Fonts.mono(int(10 * scale)))
+
 
 class DecisionLog(QFrame):
     """
@@ -140,6 +143,7 @@ class DecisionLog(QFrame):
 
         self._user_scrolled = False
         self._entry_count   = 0
+        self._scale         = 1.0
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -156,12 +160,12 @@ class DecisionLog(QFrame):
         hl = QVBoxLayout(header)
         hl.setContentsMargins(Spacing.MD, 4, Spacing.MD, 4)
 
-        title = QLabel("DECISION LOG")
-        title.setFont(Fonts.ui(9, QFont.Weight.Bold))
-        p = title.palette()
-        p.setColor(title.foregroundRole(), Colors.TEXT_DIM)
-        title.setPalette(p)
-        hl.addWidget(title)
+        self._title = QLabel("DECISION LOG")
+        self._title.setFont(Fonts.ui(9, QFont.Weight.Bold))
+        p = self._title.palette()
+        p.setColor(self._title.foregroundRole(), Colors.TEXT_DIM)
+        self._title.setPalette(p)
+        hl.addWidget(self._title)
         root.addWidget(header)
 
         # Scroll area
@@ -183,6 +187,7 @@ class DecisionLog(QFrame):
         """Add new log entries from the engine's decisions_log list."""
         for text in entries:
             entry = LogEntry(text, self._entries_widget)
+            entry.set_ui_scale(self._scale)
             # Insert before the trailing stretch
             insert_idx = self._entries_layout.count() - 1
             self._entries_layout.insertWidget(insert_idx, entry)
@@ -199,3 +204,12 @@ class DecisionLog(QFrame):
         sb = self._scroll.verticalScrollBar()
         # If user scrolled away from the bottom, suppress auto-scroll
         self._user_scrolled = value < sb.maximum() - 10
+
+    def set_ui_scale(self, scale: float) -> None:
+        self._scale = scale
+        self._title.setFont(Fonts.ui(int(9 * scale), QFont.Weight.Bold))
+        
+        for i in range(self._entries_layout.count()):
+            item = self._entries_layout.itemAt(i)
+            if item.widget() and isinstance(item.widget(), LogEntry):
+                item.widget().set_ui_scale(scale)

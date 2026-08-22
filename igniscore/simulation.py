@@ -44,6 +44,7 @@ class StateSnapshot:
     total_burned_pct: float
     properties: list[Property]
     active_quad_leaves: list[QuadNode]
+    wind: WindState
     is_burnout: bool = False
 
 
@@ -307,6 +308,7 @@ class SimulationEngine:
             total_burned_pct=burned / total_cells * 100.0,
             properties=self.properties,
             active_quad_leaves=get_active_leaves(self.quad_root),
+            wind=self.wind,
             is_burnout=self.is_burnout,
         )
 

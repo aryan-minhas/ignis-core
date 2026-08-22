@@ -163,6 +163,7 @@ class MainWindow(QMainWindow):
         self._decision_log = None   # Phase G11
         self._tl_over      = None
         self._sparkline    = None
+        self._telemetry_panel = None
 
     def _play_boot_sequence(self) -> None:
         """Reserve the hook — G13 populates real animation; stub plays now."""
@@ -212,6 +213,10 @@ class MainWindow(QMainWindow):
         self._sparkline = sparkline
         self._reposition_panels()
 
+    def set_telemetry_panel(self, panel: QWidget) -> None:
+        self._telemetry_panel = panel
+        self._reposition_panels()
+
     # ------------------------------------------------------------------
     # Resize — keep all floating panels glued to their intended corners
     # ------------------------------------------------------------------
@@ -221,8 +226,22 @@ class MainWindow(QMainWindow):
         self._reposition_panels()
 
     def resizeEvent(self, event) -> None:
-        if event is not None:
-            super().resizeEvent(event)
+        if self._canvas is not None:
+            self._canvas.setGeometry(self.rect())
+            
+        base_width = 1280.0
+        scale = max(1.0, min(self.width() / base_width, 1.35))
+        
+        if self._right_panel and hasattr(self._right_panel, "set_ui_scale"):
+            self._right_panel.set_ui_scale(scale)
+        if self._decision_log and hasattr(self._decision_log, "set_ui_scale"):
+            self._decision_log.set_ui_scale(scale)
+        if self._sparkline and hasattr(self._sparkline, "set_ui_scale"):
+            self._sparkline.set_ui_scale(scale)
+        if self._tl_over and hasattr(self._tl_over, "set_ui_scale"):
+            self._tl_over.set_ui_scale(scale)
+        if self._telemetry_panel and hasattr(self._telemetry_panel, "set_ui_scale"):
+            self._telemetry_panel.set_ui_scale(scale)
 
         w = self.centralWidget().width()  if self.centralWidget() else self.width()
         h = self.centralWidget().height() if self.centralWidget() else self.height()
@@ -271,6 +290,13 @@ class MainWindow(QMainWindow):
             log_h = self._decision_log.height()
             log_w = w - panel_w - (Spacing.MD * 3 if panel_w > 0 else Spacing.MD * 2)
             self._decision_log.setGeometry(Spacing.MD, h - log_h - Spacing.MD, max(0, log_w), max(0, log_h))
+
+        # Telemetry Panel — bottom right of the gap
+        if self._telemetry_panel is not None:
+            tw = panel_w if panel_w > 0 else 260
+            tx = w - tw
+            ty = h - log_h - Spacing.MD
+            self._telemetry_panel.setGeometry(tx, ty, max(0, tw), max(0, log_h))
 
         # Sparkline — immediately above the decision log
         if self._sparkline is not None:

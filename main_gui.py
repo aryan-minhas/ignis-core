@@ -42,6 +42,7 @@ class EngineListener(QObject):
         right_panel,
         sparkline,
         log_panel,
+        telemetry_panel,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -51,6 +52,7 @@ class EngineListener(QObject):
         self._right_panel = right_panel
         self._sparkline   = sparkline
         self._log_panel   = log_panel
+        self._telemetry   = telemetry_panel
         self._defended_ids: set = set()
         self._lost_ids:     set = set()
 
@@ -99,6 +101,8 @@ class EngineListener(QObject):
         self._sparkline.push_data(
             snapshot.total_value_saved, snapshot.total_burned_pct
         )
+        if snapshot.wind:
+            self._telemetry.update_wind(snapshot.wind.direction_deg, snapshot.wind.speed)
 
 
 def main() -> None:
@@ -128,16 +132,19 @@ def main() -> None:
     from gui.panels.sidebar         import RightControlPanel
     from gui.panels.metrics_overlay import TopLeftOverlay, SparklinePanel
     from gui.panels.decision_log    import DecisionLog
+    from gui.panels.telemetry_panel import TelemetryPanel
 
     right_panel = RightControlPanel(canvas)
     tl_over   = TopLeftOverlay(canvas)
     sparkline = SparklinePanel(canvas)
     log_panel = DecisionLog(canvas)
+    telemetry_panel = TelemetryPanel(canvas, canvas)
 
     window.set_right_panel(right_panel)
     window.set_decision_log(log_panel)
     window.set_tl_overlay(tl_over)
     window.set_sparkline(sparkline)
+    window.set_telemetry_panel(telemetry_panel)
 
     # --- SimulationWorker on its own QThread ---
     from gui.engine_bridge.simulation_worker import setup_worker
@@ -147,7 +154,7 @@ def main() -> None:
     # --- EngineListener lives on the main thread ---
     # AutoConnection to its @Slot methods resolves to QueuedConnection
     # because the listener's thread affinity != worker's thread.
-    listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel)
+    listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel, telemetry_panel)
     worker.tick_ready.connect(listener.on_tick_ready)
     worker.snapshot_ready.connect(listener.on_snapshot_ready)
     canvas.before_paint.connect(listener.process_latest_snapshot)
@@ -206,7 +213,7 @@ def main() -> None:
         worker, thread = setup_worker(engine)
         window.attach_worker(worker, thread)
         
-        listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel)
+        listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel, telemetry_panel)
         worker.tick_ready.connect(listener.on_tick_ready)
         worker.snapshot_ready.connect(listener.on_snapshot_ready)
         canvas.before_paint.connect(listener.process_latest_snapshot)
@@ -224,7 +231,7 @@ def main() -> None:
 
     # --- Layout panels after window has a real size ---
     def do_initial_layout() -> None:
-        for widget in (right_panel, tl_over, sparkline, log_panel):
+        for widget in (right_panel, tl_over, sparkline, log_panel, telemetry_panel):
             widget.show()
             widget.raise_()
         window._reposition_panels()
