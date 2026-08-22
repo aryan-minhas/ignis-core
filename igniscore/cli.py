@@ -94,6 +94,17 @@ def cmd_run(args) -> None:
             f"cells: {result.cells_recomputed}/{result.cells_total}"
         )
 
+        if result.is_burnout:
+            print("--- Burnout reached ---")
+            if args.ascii_every:
+                snap = engine.get_state_snapshot()
+                print(
+                    f"\n--- Final Burnout State | burned: {snap.total_burned_pct:.1f}% ---"
+                )
+                _render_ascii(snap.grid, snap.properties, args.size)
+                print()
+            break
+
         if args.ascii_every and result.tick % args.ascii_every == 0:
             snap = engine.get_state_snapshot()
             print(

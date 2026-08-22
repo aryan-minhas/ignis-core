@@ -33,6 +33,7 @@ class TickResult:
     value_saved_this_tick: float
     defended_this_tick: list[tuple[int, int]]
     decisions_log: list[str]
+    is_burnout: bool = False
 
 
 @dataclass
@@ -43,6 +44,7 @@ class StateSnapshot:
     total_burned_pct: float
     properties: list[Property]
     active_quad_leaves: list[QuadNode]
+    is_burnout: bool = False
 
 
 # Threshold below which we also run the exact firefighter solver for comparison
@@ -90,6 +92,7 @@ class SimulationEngine:
         self.resource_budget_per_turn = resource_budget_per_turn
         self.tick = 0
         self.total_value_saved = 0.0
+        self.is_burnout = False
 
         self.grid = generate_terrain(size, seed)
         self.wind: WindState = generate_wind(seed)
@@ -121,6 +124,18 @@ class SimulationEngine:
         defended_this_tick: list[tuple[int, int]] = []
         value_saved_this_tick = 0.0
 
+        if self.is_burnout:
+            return TickResult(
+                tick=self.tick,
+                cells_recomputed=0,
+                cells_total=self.size * self.size,
+                newly_burned=0,
+                value_saved_this_tick=0.0,
+                defended_this_tick=[],
+                decisions_log=[],
+                is_burnout=True,
+            )
+
         # Collect cells in active quad-tree leaves — these are the only ones
         # we recompute Dijkstra for, proving the D&C optimization is active
         active_leaves = get_active_leaves(self.quad_root)
@@ -135,13 +150,31 @@ class SimulationEngine:
         cells_recomputed = len(active_cells)
         cells_total = self.size * self.size
 
+        dirty_cells: list[tuple[int, int]] = []
+
         # Identify current ignition points (all burning cells) for incremental Dijkstra
-        current_ignitions = [
-            (x, y)
-            for x in range(self.size)
-            for y in range(self.size)
-            if self.grid[x][y].state == "burning"
-        ]
+        # Cells that no longer have unburned neighbors are transitioned to "burned".
+        current_ignitions = []
+        for x in range(self.size):
+            for y in range(self.size):
+                if self.grid[x][y].state == "burning":
+                    has_unburned = False
+                    for dx in (-1, 0, 1):
+                        for dy in (-1, 0, 1):
+                            if dx == 0 and dy == 0:
+                                continue
+                            nx, ny = x + dx, y + dy
+                            if 0 <= nx < self.size and 0 <= ny < self.size:
+                                if self.grid[nx][ny].state == "unburned":
+                                    has_unburned = True
+                                    break
+                        if has_unburned:
+                            break
+                    if has_unburned:
+                        current_ignitions.append((x, y))
+                    else:
+                        self.grid[x][y].state = "burned"
+                        dirty_cells.append((x, y))
 
         if current_ignitions:
             arrival = compute_arrival_times(self.grid, current_ignitions, self.wind)
@@ -150,7 +183,6 @@ class SimulationEngine:
                     self.grid[x][y].arrival_time = t
 
         # Advance cell states: unburned cells whose arrival_time <= tick become burning
-        dirty_cells: list[tuple[int, int]] = []
         for x, y in active_cells:
             cell = self.grid[x][y]
             if (
@@ -163,6 +195,24 @@ class SimulationEngine:
                 dirty_cells.append((x, y))
 
         log.append(f"Tick {self.tick}: {len(newly_burned_coords)} cells newly burning")
+
+        # Check burnout condition
+        any_burning = any(c.state == "burning" for row in self.grid for c in row)
+        any_pending = any(c.state == "unburned" and c.arrival_time is not None for row in self.grid for c in row)
+        if not any_burning and not any_pending:
+            self.is_burnout = True
+            log.append("Burnout reached.")
+            rebuild_active_flags(self.quad_root, self.grid)
+            return TickResult(
+                tick=self.tick,
+                cells_recomputed=cells_recomputed,
+                cells_total=cells_total,
+                newly_burned=len(newly_burned_coords),
+                value_saved_this_tick=0.0,
+                defended_this_tick=[],
+                decisions_log=log,
+                is_burnout=True,
+            )
 
         # Run knapsack allocator on newly at-risk properties within budget
         at_risk_props = [
@@ -238,6 +288,7 @@ class SimulationEngine:
             value_saved_this_tick=value_saved_this_tick,
             defended_this_tick=defended_this_tick,
             decisions_log=log,
+            is_burnout=self.is_burnout,
         )
 
     def get_state_snapshot(self) -> StateSnapshot:
@@ -255,6 +306,7 @@ class SimulationEngine:
             total_burned_pct=burned / total_cells * 100.0,
             properties=self.properties,
             active_quad_leaves=get_active_leaves(self.quad_root),
+            is_burnout=self.is_burnout,
         )
 
     def _is_property_at_risk(self, prop: Property) -> bool:

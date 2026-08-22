@@ -30,16 +30,12 @@ class BootOverlay(QWidget):
     """
     Translucent full-window overlay that plays the terminal-style boot
     sequence. Fades out after the last boot line, then deletes itself.
-
-    G13 fills in the actual animated line-by-line logic here; at G1 this
-    is a structural stub that reserves the hook and holds the overlay in
-    the right z-order without interfering with resize events.
     """
 
     _BOOT_LINES = [
         "IGNISCORE ENGINE v1.0",
         "INITIALIZING TERRAIN MODEL...",
-        "GRAPH: NODES LOADED",
+        "GRAPH: 6400 NODES LOADED",
         "DIJKSTRA WAVEFRONT: READY",
         "QUADTREE PARTITION: READY",
         "KNAPSACK ALLOCATOR: READY",
@@ -52,73 +48,73 @@ class BootOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setGeometry(parent.rect())
 
-        from PySide6.QtWidgets import QLabel, QVBoxLayout
-        from PySide6.QtCore import QPropertyAnimation
+        self._line_opacities = [0.0] * len(self._BOOT_LINES)
+        self._global_opacity = 1.0
+
+        import time
+        self._start_time = time.perf_counter()
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self.update)
+        self._timer.start()
+
+    def paintEvent(self, event) -> None:
+        import time
+        from PySide6.QtGui import QPainter, QColor
+        from PySide6.QtCore import QRectF
+        
+        now = time.perf_counter()
+        elapsed = (now - self._start_time) * 1000
+
+        delay = 200
+        stagger = 150
         from gui.design_tokens import Motion
+        fade_duration = Motion.BOOT_LINE_IN.duration_ms
 
-        self._labels: list[QLabel] = []
-        layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        layout.setContentsMargins(Spacing.XL * 2, Spacing.XL * 2, 0, 0)
-        layout.setSpacing(Spacing.SM)
+        for i in range(len(self._BOOT_LINES)):
+            start = delay + i * stagger
+            if elapsed < start:
+                self._line_opacities[i] = 0.0
+            elif elapsed > start + fade_duration:
+                self._line_opacities[i] = 1.0
+            else:
+                self._line_opacities[i] = (elapsed - start) / fade_duration
 
-        for line in self._BOOT_LINES:
-            lbl = QLabel(line, self)
-            lbl.setFont(Fonts.mono(13))
-            palette = lbl.palette()
-            palette.setColor(lbl.foregroundRole(), Colors.TEXT_PRIMARY)
-            lbl.setPalette(palette)
-            lbl.setVisible(False)
-            layout.addWidget(lbl)
-            self._labels.append(lbl)
+        fade_out_start = delay + len(self._BOOT_LINES) * stagger + 400
+        fade_out_duration = 500
 
-        # Chain single-shot timers to reveal each line in sequence
-        self._schedule_lines()
+        if elapsed > fade_out_start:
+            if elapsed > fade_out_start + fade_out_duration:
+                self._global_opacity = 0.0
+                self._timer.stop()
+                self.deleteLater()
+                return
+            else:
+                self._global_opacity = 1.0 - ((elapsed - fade_out_start) / fade_out_duration)
 
-    def _schedule_lines(self) -> None:
-        from gui.design_tokens import Motion
-        from PySide6.QtCore import QPropertyAnimation
-        from PySide6.QtWidgets import QGraphicsOpacityEffect
-        delay = 200  # ms before first line
-        stagger = 280
+        p = QPainter(self)
+        if not p.isActive():
+            return
+            
+        try:
+            p.setOpacity(self._global_opacity)
+            p.fillRect(self.rect(), Colors.BG_BASE)
 
-        self._line_anims = []
+            p.setFont(Fonts.mono(13))
+            y_offset = Spacing.XL * 2
 
-        def reveal(index: int) -> None:
-            if index < len(self._labels):
-                lbl = self._labels[index]
-                lbl.setVisible(True)
-                effect = QGraphicsOpacityEffect(lbl)
-                lbl.setGraphicsEffect(effect)
-                anim = QPropertyAnimation(effect, b"opacity", lbl)
-                anim.setDuration(Motion.BOOT_LINE_IN.duration_ms)
-                anim.setEasingCurve(Motion.BOOT_LINE_IN.easing)
-                anim.setStartValue(0.0)
-                anim.setEndValue(1.0)
-                anim.start()
-                self._line_anims.append(anim)
+            for i, line in enumerate(self._BOOT_LINES):
+                op = self._line_opacities[i]
+                if op > 0:
+                    c = QColor(Colors.TEXT_PRIMARY)
+                    c.setAlphaF(op)
+                    p.setPen(c)
+                    p.drawText(QRectF(Spacing.XL * 2, y_offset, self.width(), 30), Qt.AlignmentFlag.AlignLeft, line)
+                y_offset += 30 + Spacing.SM
+        finally:
+            p.end()
 
-        for i in range(len(self._labels)):
-            QTimer.singleShot(delay + i * stagger, lambda idx=i: reveal(idx))
-
-        # Schedule fade-out after all lines have appeared
-        total_duration = delay + len(self._labels) * stagger + 600
-        QTimer.singleShot(total_duration, self._fade_out)
-
-    def _fade_out(self) -> None:
-        from PySide6.QtCore import QPropertyAnimation
-        from PySide6.QtWidgets import QGraphicsOpacityEffect
-
-        effect = QGraphicsOpacityEffect(self)
-        self.setGraphicsEffect(effect)
-
-        anim = QPropertyAnimation(effect, b"opacity", self)
-        anim.setDuration(500)
-        anim.setStartValue(1.0)
-        anim.setEndValue(0.0)
-        anim.finished.connect(self.deleteLater)
-        anim.start()
-        self._anim = anim  # keep reference alive
 
 
 
@@ -166,6 +162,8 @@ class MainWindow(QMainWindow):
         self._sidebar      = None   # Phase G9
         self._metrics      = None   # Phase G10
         self._decision_log = None   # Phase G11
+        self._tl_over      = None
+        self._sparkline    = None
 
     def _play_boot_sequence(self) -> None:
         """Reserve the hook — G13 populates real animation; stub plays now."""
@@ -211,9 +209,21 @@ class MainWindow(QMainWindow):
         self._decision_log = log
         self._reposition_panels()
 
+    def set_tl_overlay(self, tl_over: QWidget) -> None:
+        self._tl_over = tl_over
+        self._reposition_panels()
+
+    def set_sparkline(self, sparkline: QWidget) -> None:
+        self._sparkline = sparkline
+        self._reposition_panels()
+
     # ------------------------------------------------------------------
     # Resize — keep all floating panels glued to their intended corners
     # ------------------------------------------------------------------
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._reposition_panels()
 
     def resizeEvent(self, event) -> None:
         if event is not None:
@@ -239,30 +249,49 @@ class MainWindow(QMainWindow):
         Panels are children of centralWidget(), not of MainWindow, so their
         coordinates are already in central-widget space.
         """
+        if not self.isVisible():
+            return
+
         central = self.centralWidget()
         if central is None:
             return
 
         w = central.width()
         h = central.height()
-        sidebar_w = 280
+        sidebar_w = 0
 
-        # Sidebar — pinned right edge, full height (G9)
-        if self._sidebar is not None:
-            sidebar_actual_w = self._sidebar.width()
-            self._sidebar.setGeometry(w - sidebar_actual_w, 0, sidebar_actual_w, h)
-
-        # Metrics overlay — top-right corner, above sidebar (G10)
+        # Metrics overlay — top-right corner
+        metrics_bottom = 0
         if self._metrics is not None:
             mw = self._metrics.width()
             mh = self._metrics.height()
-            self._metrics.setGeometry(w - mw - Spacing.MD, Spacing.MD, mw, mh)
+            self._metrics.setGeometry(w - mw - Spacing.MD, Spacing.MD, max(0, mw), max(0, mh))
+            metrics_bottom = self._metrics.y() + mh
 
-        # Decision log — bottom, full width minus sidebar (G11)
+        # Top-left overlay
+        if self._tl_over is not None:
+            self._tl_over.setGeometry(Spacing.MD, Spacing.MD, max(0, self._tl_over.width()), max(0, self._tl_over.height()))
+
+        # Sidebar — right edge, below metrics
+        if self._sidebar is not None:
+            sidebar_actual_w = self._sidebar.width()
+            sidebar_w = sidebar_actual_w
+            sidebar_y = metrics_bottom + Spacing.MD if metrics_bottom > 0 else Spacing.MD
+            self._sidebar.setGeometry(w - sidebar_actual_w - Spacing.MD, sidebar_y, max(0, sidebar_actual_w), max(0, h - sidebar_y - Spacing.MD))
+
+        # Decision log — bottom, full width minus sidebar
+        log_h = 0
         if self._decision_log is not None:
             log_h = self._decision_log.height()
-            log_w = w - (sidebar_w if self._sidebar else 0)
-            self._decision_log.setGeometry(0, h - log_h, log_w, log_h)
+            log_w = w - sidebar_w - (Spacing.MD * 3 if sidebar_w > 0 else Spacing.MD * 2)
+            self._decision_log.setGeometry(Spacing.MD, h - log_h - Spacing.MD, max(0, log_w), max(0, log_h))
+
+        # Sparkline — immediately above the decision log
+        if self._sparkline is not None:
+            sw = w - sidebar_w - (Spacing.MD * 3 if sidebar_w > 0 else Spacing.MD * 2)
+            sh = self._sparkline.height()
+            sy = h - log_h - sh - Spacing.MD * 2
+            self._sparkline.setGeometry(Spacing.MD, sy, max(0, sw), max(0, sh))
 
     # ------------------------------------------------------------------
     # Shutdown — signal worker to stop and wait for the thread to exit

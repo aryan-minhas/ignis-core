@@ -67,7 +67,7 @@ def test_cmd_run_ascii_fire_appears():
 
 
 def test_cmd_run_legend_count_matches_ascii_every():
-    """Legend must appear once per ASCII render (every ascii_every ticks)."""
+    """Legend must appear once per ASCII render (every ascii_every ticks, plus one at burnout)."""
     ticks = 30
     every = 10
     args = SimpleNamespace(
@@ -75,7 +75,14 @@ def test_cmd_run_legend_count_matches_ascii_every():
         ascii_every=every,
     )
     out = capture(cmd_run, args)
-    expected_renders = ticks // every
+    
+    # For size=15, seed=1, we know empirically burnout happens at tick 10.
+    # The renders will happen at ticks: 10 (burnout final render).
+    # If burnout happened at tick 25, renders would be: 10, 20, 25(burnout).
+    # Formula for expected renders: (burnout_tick - 1) // every + 1
+    burnout_tick = 10 
+    expected_renders = (min(ticks, burnout_tick) - 1) // every + 1
+    
     assert out.count("Legend:") == expected_renders, (
         f"Expected {expected_renders} Legend lines, got {out.count('Legend:')}"
     )

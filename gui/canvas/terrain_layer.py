@@ -128,11 +128,13 @@ class TerrainLayer:
 
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainterPath
+        
+        path = QPainterPath()
         for (x, y) in self._burning_cells:
             rect = QRectF(x * cw, y * ch, cw, ch)
-            path = QPainterPath()
             path.addRect(rect)
-            paint_glow(painter, path, Colors.FIRE_IGNITION, intensity)
+            
+        paint_glow(painter, path, Colors.FIRE_IGNITION, intensity)
 
     # ------------------------------------------------------------------
     # Helpers

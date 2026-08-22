@@ -40,7 +40,9 @@ class AlgorithmCanvas(QWidget):
     def __init__(self, grid_size: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
-        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        
+        from PySide6.QtWidgets import QSizePolicy
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self._grid_size = grid_size
 
@@ -131,40 +133,57 @@ class AlgorithmCanvas(QWidget):
 
         w, h = self.width(), self.height()
         painter = QPainter(self)
+        if not painter.isActive():
+            return
 
-        # Raster layers — no antialiasing (crisp pixel grid)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing,     False)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        try:
+            # Raster layers — no antialiasing (crisp pixel grid)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing,     False)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
-        # Layers 1–2: terrain + cell-state rasters
-        self._terrain.paint_base(painter, w, h)
+            # Layers 1–2: terrain + cell-state rasters
+            self._terrain.paint_base(painter, w, h)
 
-        # Layer 3: fire glow (on top of raster, before vector layers)
-        self._terrain.paint_fire_glow(painter, w, h)
+            # Layer 3: fire glow (on top of raster, before vector layers)
+            self._terrain.paint_fire_glow(painter, w, h)
 
-        # Enable antialiasing for all vector layers
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            # Enable antialiasing for all vector layers
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
-        # Layer 4: quad-tree wireframe
-        self._quadtree.paint(painter, w, h)
+            # Layer 4: quad-tree wireframe
+            self._quadtree.paint(painter, w, h)
 
-        # Layer 5: wavefront isochrones
-        self._wavefront.paint(painter, w, h)
+            # Layer 5: wavefront isochrones
+            self._wavefront.paint(painter, w, h)
 
-        # Layer 6: property markers
-        self._property.paint(painter, w, h)
+            # Layer 6: property markers
+            self._property.paint(painter, w, h)
 
-        # Layer 7: firebreak lines
-        self._firebreak.paint(painter, w, h)
+            # Layer 7: firebreak lines
+            self._firebreak.paint(painter, w, h)
 
-        # Layer 8: hover highlight
-        self._paint_hover(painter)
+            # Layer 8: hover highlight
+            self._paint_hover(painter)
 
-        painter.end()
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            print(f"[AlgorithmCanvas] Exception during paintEvent: {e}")
+        finally:
+            painter.end()
 
         if self._dev_mode:
             elapsed_ms = (time.perf_counter() - now) * 1000
-            print(f"[canvas] frame {elapsed_ms:.1f}ms")
+            if not hasattr(self, '_frame_times'):
+                self._frame_times = []
+                self._last_fps_print = now
+            
+            self._frame_times.append(elapsed_ms)
+            if now - self._last_fps_print >= 1.0:
+                avg_ms = sum(self._frame_times) / len(self._frame_times)
+                print(f"[canvas] avg frame time: {avg_ms:.1f}ms ({len(self._frame_times)} fps)")
+                self._frame_times.clear()
+                self._last_fps_print = now
 
     def _paint_hover(self, painter: QPainter) -> None:
         if self._hover_cell is None:

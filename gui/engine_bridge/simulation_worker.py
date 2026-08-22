@@ -91,15 +91,8 @@ class SimulationWorker(QObject):
         self.tick_ready.emit(result)
         self.snapshot_ready.emit(snapshot)
 
-        # Auto-pause when every cell has burned
-        total = self._engine.size ** 2
-        burned = sum(
-            1
-            for x in range(self._engine.size)
-            for y in range(self._engine.size)
-            if self._engine.grid[x][y].state in ("burning", "burned")
-        )
-        if burned >= total:
+        # Auto-pause when burnout is reached
+        if result.is_burnout:
             self._on_pause()
 
     # ------------------------------------------------------------------

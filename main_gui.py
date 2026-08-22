@@ -58,6 +58,8 @@ class EngineListener(QObject):
     def on_tick_ready(self, result) -> None:
         """Dispatched on the UI thread via AutoConnection queued call."""
         self._log_panel.append_entries(result.decisions_log)
+        for entry in result.decisions_log:
+            print(f"[DECISION] {entry}")
         self._sparkline.update()
 
     @Slot(object)
@@ -83,7 +85,7 @@ class EngineListener(QObject):
 
         self._tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
         self._tr_over.update_data(
-            snapshot.total_value_saved, snapshot.total_burned_pct
+            snapshot.total_value_saved, snapshot.total_burned_pct, snapshot.is_burnout
         )
         self._sparkline.push_data(
             snapshot.total_value_saved, snapshot.total_burned_pct
@@ -127,6 +129,8 @@ def main() -> None:
     window.set_sidebar(sidebar)
     window.set_metrics(tr_over)
     window.set_decision_log(log_panel)
+    window.set_tl_overlay(tl_over)
+    window.set_sparkline(sparkline)
 
     # --- SimulationWorker on its own QThread ---
     from gui.engine_bridge.simulation_worker import setup_worker
@@ -148,25 +152,10 @@ def main() -> None:
 
     # --- Layout panels after window has a real size ---
     def do_initial_layout() -> None:
-        w  = canvas.width()
-        h  = canvas.height()
-        sw = sidebar.width()
-
-        tl_over.move(Spacing.MD, Spacing.MD)
-
-        sl_w = max(w - sw, 200)
-        sparkline.setFixedWidth(sl_w)
-        log_panel.setFixedWidth(sl_w)
-
-        log_h = log_panel.height()
-        sl_h  = sparkline.height()
-        sparkline.move(0, h - sl_h - log_h)
-        log_panel.move(0, h - log_h)
-
         for widget in (sidebar, tl_over, tr_over, sparkline, log_panel):
             widget.show()
             widget.raise_()
-
+        window._reposition_panels()
         canvas.update()
 
     window.show()

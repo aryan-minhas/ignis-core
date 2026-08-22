@@ -134,6 +134,8 @@ class PropertyLayer:
         cw = w / self._size
         ch = h / self._size
 
+        static_defended_path = QPainterPath()
+
         for prop in self._properties:
             pid = prop.id
             cx  = (prop.x + 0.5) * cw
@@ -151,15 +153,16 @@ class PropertyLayer:
                     import math
                     t = tween.value
                     scale = 1.0 + 0.25 * math.sin(math.pi * t)
+                    half = base_half * scale
+                    path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
+                    paint_glow(painter, path, Colors.DEFEND_NEON, 0.6)
+                    painter.fillPath(path, Colors.DEFEND_NEON)
+                    painter.setPen(QPen(Colors.DEFEND_NEON, 1.5))
+                    painter.drawPath(path)
                 else:
-                    scale = 1.0
-                half = base_half * scale
-
-                path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
-                paint_glow(painter, path, Colors.DEFEND_NEON, 0.6)
-                painter.fillPath(path, Colors.DEFEND_NEON)
-                painter.setPen(QPen(Colors.DEFEND_NEON, 1.5))
-                painter.drawPath(path)
+                    half = base_half
+                    path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
+                    static_defended_path.addPath(path)
 
             elif pid in self._lost_ids:
                 half   = base_half * 0.85
@@ -189,3 +192,9 @@ class PropertyLayer:
                 painter.setPen(QPen(dim, 1.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)
+
+        if not static_defended_path.isEmpty():
+            paint_glow(painter, static_defended_path, Colors.DEFEND_NEON, 0.6)
+            painter.fillPath(static_defended_path, Colors.DEFEND_NEON)
+            painter.setPen(QPen(Colors.DEFEND_NEON, 1.5))
+            painter.drawPath(static_defended_path)
