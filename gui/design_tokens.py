@@ -166,19 +166,20 @@ class Fonts:
         _loaded = True
 
     @staticmethod
-    def mono(size: int = 12, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    def mono(size: int = 12, weight: QFont.Weight | int = QFont.Weight.Normal) -> QFont:
         """Return a QFont in the mono voice (JetBrains Mono / fallback)."""
         font = QFont(_mono_family_resolved)
         font.setPixelSize(size)
-        font.setWeight(weight)
+        # Qt6 requires QFont.Weight enum — coerce plain int if caller passes one
+        font.setWeight(QFont.Weight(weight) if isinstance(weight, int) else weight)
         return font
 
     @staticmethod
-    def ui(size: int = 12, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
+    def ui(size: int = 12, weight: QFont.Weight | int = QFont.Weight.Normal) -> QFont:
         """Return a QFont in the UI voice (Inter / fallback)."""
         font = QFont(_ui_family_resolved)
         font.setPixelSize(size)
-        font.setWeight(weight)
+        font.setWeight(QFont.Weight(weight) if isinstance(weight, int) else weight)
         return font
 
     @staticmethod

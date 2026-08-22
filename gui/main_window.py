@@ -14,7 +14,11 @@ from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
 
+from gui.canvas.algorithm_canvas import AlgorithmCanvas
 from gui.design_tokens import Colors, Fonts, Spacing
+
+# Default grid size used until the engine bridge configures a real scenario
+_DEFAULT_GRID_SIZE = 80
 
 # Minimum size below which floating panels visually collide — documented
 # constraint, not a silent cap. Users are informed via the window's minimumSize.
@@ -103,22 +107,6 @@ class BootOverlay(QWidget):
         self._anim = anim  # keep reference alive
 
 
-class PlaceholderCanvas(QWidget):
-    """
-    Temporary stand-in for AlgorithmCanvas (Phase G2).
-    Fills the window with bg.base so the window frame looks correct
-    and the boot overlay has a dark backdrop to render against.
-    """
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._set_bg()
-
-    def _set_bg(self) -> None:
-        palette = self.palette()
-        palette.setColor(QPalette.ColorRole.Window, Colors.BG_BASE)
-        self.setPalette(palette)
-        self.setAutoFillBackground(True)
 
 
 class MainWindow(QMainWindow):
@@ -156,8 +144,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _build_layout(self) -> None:
-        # G2 will replace PlaceholderCanvas with AlgorithmCanvas
-        self._canvas = PlaceholderCanvas(self)
+        self._canvas = AlgorithmCanvas(_DEFAULT_GRID_SIZE, self)
         self.setCentralWidget(self._canvas)
 
         # Floating panel references — set by each panel phase when it
