@@ -64,7 +64,16 @@ class EngineListener(QObject):
 
     @Slot(object)
     def on_snapshot_ready(self, snapshot) -> None:
-        """Dispatched on the UI thread via AutoConnection queued call."""
+        """Store the latest snapshot (throttling intermediate frames)."""
+        self._latest_snapshot = snapshot
+
+    @Slot()
+    def process_latest_snapshot(self) -> None:
+        """Pulled by the canvas render clock via AutoConnection."""
+        if getattr(self, '_latest_snapshot', None) is None:
+            return
+        snapshot = self._latest_snapshot
+        self._latest_snapshot = None
         sz = self._engine.size
         all_coords = [(x, y) for x in range(sz) for y in range(sz)]
         self._canvas.update_cell_state(all_coords, snapshot.grid)
@@ -143,6 +152,7 @@ def main() -> None:
     listener = EngineListener(engine, canvas, tl_over, tr_over, sparkline, log_panel)
     worker.tick_ready.connect(listener.on_tick_ready)
     worker.snapshot_ready.connect(listener.on_snapshot_ready)
+    canvas.before_paint.connect(listener.process_latest_snapshot)
 
     # --- Sidebar → worker (signal-to-signal, safe from UI thread) ---
     sidebar.play_clicked.connect(worker.start_requested)

@@ -85,6 +85,11 @@ class SimulationWorker(QObject):
         if not self._running:
             return
 
+        # Yield to ensure the UI thread isn't starved of the event loop
+        QThread.msleep(1)
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.processEvents()
+
         result   = self._engine.step()
         snapshot = self._engine.get_state_snapshot()
 

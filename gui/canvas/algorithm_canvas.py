@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -65,8 +65,15 @@ class AlgorithmCanvas(QWidget):
         # Render clock — drives repaints at ~60fps
         self._render_clock = QTimer(self)
         self._render_clock.setInterval(16)
-        self._render_clock.timeout.connect(self.update)
+        self._render_clock.timeout.connect(self._on_render_clock)
         self._render_clock.start()
+
+    before_paint = Signal()
+
+    def _on_render_clock(self) -> None:
+        """Emits before_paint so EngineListener can throttle and process snapshots, then triggers repaint."""
+        self.before_paint.emit()
+        self.update()
 
         # Dev mode — prints frame time to console
         self._dev_mode = False

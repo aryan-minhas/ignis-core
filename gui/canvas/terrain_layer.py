@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 from gui.animation.timing_controller import PulseTween, paint_glow
 from gui.design_tokens import Colors
@@ -43,7 +43,9 @@ class TerrainLayer:
     def __init__(self, grid_size: int) -> None:
         self._size          = grid_size
         self._terrain_image: QImage | None = None
+        self._terrain_pixmap: QPixmap | None = None
         self._cell_image:    QImage | None = None
+        self._cell_pixmap:   QPixmap | None = None
         self._cell_rgb:      np.ndarray | None = None
         self._burn_age       = np.zeros((grid_size, grid_size), dtype=np.uint8)
         self._burning_cells: list[tuple[int, int]] = []
@@ -63,8 +65,10 @@ class TerrainLayer:
                 terrain_buf[y, x] = [c.red(), c.green(), c.blue()]
                 cell_buf[y, x]    = [c.red(), c.green(), c.blue()]
         self._terrain_image = self._to_qimage(terrain_buf)
+        self._terrain_pixmap = QPixmap.fromImage(self._terrain_image)
         self._cell_rgb      = cell_buf
         self._cell_image    = self._to_qimage(cell_buf)
+        self._cell_pixmap   = QPixmap.fromImage(self._cell_image)
         self._burning_cells = []
 
     def update_cells(self, dirty: list[tuple[int, int]], grid: list) -> None:
@@ -99,6 +103,7 @@ class TerrainLayer:
                     int(tc.blue()  * 0.4 + dn.blue()  * 0.6),
                 ]
         self._cell_image    = self._to_qimage(self._cell_rgb)
+        self._cell_pixmap   = QPixmap.fromImage(self._cell_image)
         self._burning_cells = burning
 
     # ------------------------------------------------------------------
@@ -113,10 +118,10 @@ class TerrainLayer:
     # ------------------------------------------------------------------
 
     def paint_base(self, painter: QPainter, w: int, h: int) -> None:
-        if self._terrain_image:
-            painter.drawImage(QRectF(0, 0, w, h), self._terrain_image)
-        if self._cell_image:
-            painter.drawImage(QRectF(0, 0, w, h), self._cell_image)
+        if self._terrain_pixmap:
+            painter.drawPixmap(QRectF(0, 0, w, h), self._terrain_pixmap, QRectF())
+        if self._cell_pixmap:
+            painter.drawPixmap(QRectF(0, 0, w, h), self._cell_pixmap, QRectF())
 
     def paint_fire_glow(self, painter: QPainter, w: int, h: int) -> None:
         if not self._burning_cells:

@@ -12,7 +12,7 @@ States and their visual treatment:
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 
 from gui.animation.timing_controller import PulseTween, Tween, paint_glow
 from gui.design_tokens import Colors, Motion
@@ -72,12 +72,18 @@ class PropertyLayer:
         # Track which IDs have been defended so we only create the tween once
         self._confirmed: set = set()
 
+        self._static_pixmap: QPixmap | None = None
+        self._cache_dirty = True
+        self._cached_w = 0
+        self._cached_h = 0
+
     def update(self, properties: list, defended_ids: set, lost_ids: set,
                grid: list | None = None) -> None:
         self._properties  = properties
         self._defended_ids = defended_ids
         self._lost_ids     = lost_ids
         self._max_value   = max((p.value for p in properties), default=1.0)
+        self._cache_dirty = True
 
         # Determine threatened properties from the grid
         if grid is not None:
@@ -107,9 +113,6 @@ class PropertyLayer:
         newly_defended = defended_ids - self._confirmed
         for prop in properties:
             if prop.id in newly_defended:
-                self._confirm_tweens[prop.id] = Tween(
-                    1.0, 1.0, Motion.DEFEND_CONFIRM,
-                )
                 # Scale goes 1.0 → 1.25 → 1.0; we encode it as two sequential
                 # phases via a 0→1 tween and map in paint()
                 self._confirm_tweens[prop.id] = Tween(
@@ -127,9 +130,11 @@ class PropertyLayer:
         for k in done:
             del self._confirm_tweens[k]
 
-    def paint(self, painter: QPainter, w: int, h: int) -> None:
-        if not self._properties:
-            return
+    def _rebake_static(self, w: int, h: int) -> None:
+        self._static_pixmap = QPixmap(w, h)
+        self._static_pixmap.fill(Qt.GlobalColor.transparent)
+        p = QPainter(self._static_pixmap)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         cw = w / self._size
         ch = h / self._size
@@ -140,16 +145,58 @@ class PropertyLayer:
             pid = prop.id
             cx  = (prop.x + 0.5) * cw
             cy  = (prop.y + 0.5) * ch
-
-            # Size: half-extent in screen pixels, scaled by value
             base_half = 6 + 8 * (prop.value / self._max_value)
             use_hex   = prop.value > 0.75 * self._max_value
 
             if pid in self._defended_ids:
-                # Confirm punch: scale punches from 1.0→1.25→1.0
+                tween = self._confirm_tweens.get(pid)
+                if not (tween and not tween.finished):
+                    half = base_half
+                    path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
+                    static_defended_path.addPath(path)
+            elif pid not in self._lost_ids and pid not in self._threatened_ids:
+                half = base_half
+                path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
+                dim  = QColor(Colors.TEXT_DIM)
+                dim.setAlphaF(0.6)
+                p.setPen(QPen(dim, 1.0))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(path)
+
+        if not static_defended_path.isEmpty():
+            paint_glow(p, static_defended_path, Colors.DEFEND_NEON, 0.6)
+            p.fillPath(static_defended_path, Colors.DEFEND_NEON)
+            p.setPen(QPen(Colors.DEFEND_NEON, 1.5))
+            p.drawPath(static_defended_path)
+            
+        p.end()
+
+    def paint(self, painter: QPainter, w: int, h: int) -> None:
+        if not self._properties:
+            return
+
+        if self._cache_dirty or self._cached_w != w or self._cached_h != h:
+            self._rebake_static(w, h)
+            self._cache_dirty = False
+            self._cached_w = w
+            self._cached_h = h
+
+        if self._static_pixmap:
+            painter.drawPixmap(0, 0, self._static_pixmap)
+
+        cw = w / self._size
+        ch = h / self._size
+
+        for prop in self._properties:
+            pid = prop.id
+            cx  = (prop.x + 0.5) * cw
+            cy  = (prop.y + 0.5) * ch
+            base_half = 6 + 8 * (prop.value / self._max_value)
+            use_hex   = prop.value > 0.75 * self._max_value
+
+            if pid in self._defended_ids:
                 tween = self._confirm_tweens.get(pid)
                 if tween and not tween.finished:
-                    # Map t ∈ [0,1] → scale: rises to 1.25 at 0.5, returns to 1.0 at 1.0
                     import math
                     t = tween.value
                     scale = 1.0 + 0.25 * math.sin(math.pi * t)
@@ -159,10 +206,6 @@ class PropertyLayer:
                     painter.fillPath(path, Colors.DEFEND_NEON)
                     painter.setPen(QPen(Colors.DEFEND_NEON, 1.5))
                     painter.drawPath(path)
-                else:
-                    half = base_half
-                    path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
-                    static_defended_path.addPath(path)
 
             elif pid in self._lost_ids:
                 half   = base_half * 0.85
@@ -183,18 +226,3 @@ class PropertyLayer:
                 painter.setPen(QPen(warn, 1.5))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(path)
-
-            else:
-                half = base_half
-                path = _hex_path(cx, cy, half) if use_hex else _diamond_path(cx, cy, half)
-                dim  = QColor(Colors.TEXT_DIM)
-                dim.setAlphaF(0.6)
-                painter.setPen(QPen(dim, 1.0))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPath(path)
-
-        if not static_defended_path.isEmpty():
-            paint_glow(painter, static_defended_path, Colors.DEFEND_NEON, 0.6)
-            painter.fillPath(static_defended_path, Colors.DEFEND_NEON)
-            painter.setPen(QPen(Colors.DEFEND_NEON, 1.5))
-            painter.drawPath(static_defended_path)
