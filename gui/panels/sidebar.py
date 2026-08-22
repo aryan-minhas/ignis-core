@@ -336,8 +336,19 @@ class RightControlPanel(QFrame):
 
     def update_metrics(self, value_saved: float, burned_pct: float, is_burnout: bool = False) -> None:
         if is_burnout:
-            self._val_saved_title.setText("BURNOUT REACHED")
-            self._val_saved_value.setText(f"{burned_pct:.1f}% burned\nSimulation complete.")
+            self._val_saved_title.setText("VALUE SAVED")
+            
+            # Use rich text to make the value green but slightly smaller than normal (normal is 22px)
+            # Then add the burnout text below it in normal dim text.
+            text = (
+                f"<span style='color: {Colors.DEFEND_NEON.name()}; font-size: 16px; font-weight: bold;'>"
+                f"${value_saved:,.0f}</span><br><br>"
+                f"<span style='color: {Colors.TEXT_DIM.name()};'>"
+                f"BURNOUT REACHED<br>"
+                f"{burned_pct:.1f}% burned<br>"
+                f"Simulation complete.</span>"
+            )
+            self._val_saved_value.setText(text)
             self._val_saved_value.setFont(Fonts.mono(11))
             self._val_saved_value.setStyleSheet(f"color: {Colors.TEXT_DIM.name()};")
             

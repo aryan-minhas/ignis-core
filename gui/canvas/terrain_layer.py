@@ -86,7 +86,6 @@ class TerrainLayer:
             
         self._igniting_cells = []
         self._fading_cells = []
-        burning = []
         
         sz = self._size
         for x, y in dirty:
@@ -103,18 +102,8 @@ class TerrainLayer:
                 self._burn_age[x, y] = 0
                 self._fading_cells.append((x, y, start_color, tc))
             elif state == "burning":
-                is_newly_burning = (self._burn_age[x, y] == 0)
-                self._burn_age[x, y] = min(self._burn_age[x, y] + 1, _BURN_INTENSITY_CAP)
-                t = self._burn_age[x, y] / _BURN_INTENSITY_CAP
-                target_color = _lerp_color(Colors.FIRE_IGNITION, Colors.FIRE_PEAK, t)
-                burning.append((x, y))
-                
-                if is_newly_burning and cell.arrival_time is not None:
-                    denom = max(curr_tick - prev_tick, 1e-6)
-                    local_threshold = max(0.0, min(1.0, (cell.arrival_time - prev_tick) / denom))
-                    self._igniting_cells.append((x, y, local_threshold, start_color, target_color))
-                else:
-                    self._fading_cells.append((x, y, start_color, target_color))
+                # Burning cells are handled below in a full grid pass
+                pass
             elif state == "burned":
                 self._fading_cells.append((x, y, start_color, Colors.FIRE_EMBER))
             elif state == "defended":
@@ -127,6 +116,28 @@ class TerrainLayer:
                 )
                 self._fading_cells.append((x, y, start_color, target_color))
                 
+        burning = []
+        for x in range(sz):
+            for y in range(sz):
+                if grid[x][y].state == "burning":
+                    burning.append((x, y))
+                    cell = grid[x][y]
+                    
+                    old_r, old_g, old_b = self._cell_rgb[y, x]
+                    start_color = QColor(old_r, old_g, old_b)
+                    
+                    is_newly_burning = (self._burn_age[x, y] == 0)
+                    self._burn_age[x, y] = min(self._burn_age[x, y] + 1, _BURN_INTENSITY_CAP)
+                    t = self._burn_age[x, y] / _BURN_INTENSITY_CAP
+                    target_color = _lerp_color(Colors.FIRE_IGNITION, Colors.FIRE_PEAK, t)
+                    
+                    if is_newly_burning and cell.arrival_time is not None:
+                        denom = max(curr_tick - prev_tick, 1e-6)
+                        local_threshold = max(0.0, min(1.0, (cell.arrival_time - prev_tick) / denom))
+                        self._igniting_cells.append((x, y, local_threshold, start_color, target_color))
+                    else:
+                        self._fading_cells.append((x, y, start_color, target_color))
+                        
         self._burning_cells = burning
 
     # ------------------------------------------------------------------
