@@ -39,7 +39,7 @@ class EngineListener(QObject):
         engine,
         canvas,
         tl_over,
-        tr_over,
+        right_panel,
         sparkline,
         log_panel,
         parent: QObject | None = None,
@@ -47,10 +47,10 @@ class EngineListener(QObject):
         super().__init__(parent)
         self._engine    = engine
         self._canvas    = canvas
-        self._tl_over   = tl_over
-        self._tr_over   = tr_over
-        self._sparkline = sparkline
-        self._log_panel = log_panel
+        self._tl_over     = tl_over
+        self._right_panel = right_panel
+        self._sparkline   = sparkline
+        self._log_panel   = log_panel
         self._defended_ids: set = set()
         self._lost_ids:     set = set()
 
@@ -93,7 +93,7 @@ class EngineListener(QObject):
         )
 
         self._tl_over.update_data(snapshot.tick, snapshot.tick * 0.4)
-        self._tr_over.update_data(
+        self._right_panel.update_metrics(
             snapshot.total_value_saved, snapshot.total_burned_pct, snapshot.is_burnout
         )
         self._sparkline.push_data(
@@ -125,18 +125,16 @@ def main() -> None:
     canvas.init_terrain(engine.grid)
 
     # --- Panels ---
-    from gui.panels.sidebar         import Sidebar
-    from gui.panels.metrics_overlay import TopLeftOverlay, TopRightOverlay, SparklinePanel
+    from gui.panels.sidebar         import RightControlPanel
+    from gui.panels.metrics_overlay import TopLeftOverlay, SparklinePanel
     from gui.panels.decision_log    import DecisionLog
 
-    sidebar   = Sidebar(canvas)
+    right_panel = RightControlPanel(canvas)
     tl_over   = TopLeftOverlay(canvas)
-    tr_over   = TopRightOverlay(canvas)
     sparkline = SparklinePanel(canvas)
     log_panel = DecisionLog(canvas)
 
-    window.set_sidebar(sidebar)
-    window.set_metrics(tr_over)
+    window.set_right_panel(right_panel)
     window.set_decision_log(log_panel)
     window.set_tl_overlay(tl_over)
     window.set_sparkline(sparkline)
@@ -149,26 +147,25 @@ def main() -> None:
     # --- EngineListener lives on the main thread ---
     # AutoConnection to its @Slot methods resolves to QueuedConnection
     # because the listener's thread affinity != worker's thread.
-    listener = EngineListener(engine, canvas, tl_over, tr_over, sparkline, log_panel)
+    listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel)
     worker.tick_ready.connect(listener.on_tick_ready)
     worker.snapshot_ready.connect(listener.on_snapshot_ready)
     canvas.before_paint.connect(listener.process_latest_snapshot)
 
-    # --- Sidebar → worker (signal-to-signal, safe from UI thread) ---
-    sidebar.play_clicked.connect(worker.start_requested)
-    sidebar.pause_clicked.connect(worker.pause_requested)
-    sidebar.step_clicked.connect(worker.step_requested)
-    sidebar.speed_changed.connect(worker.speed_changed)
+    # --- RightControlPanel → worker (signal-to-signal, safe from UI thread) ---
+    right_panel.play_clicked.connect(worker.start_requested)
+    right_panel.pause_clicked.connect(worker.pause_requested)
+    right_panel.speed_changed.connect(worker.speed_changed)
 
-    def restart_simulation(new_seed: int) -> None:
+    def restart_simulation(new_seed: int, auto_start: bool = False) -> None:
         nonlocal engine, worker, thread, listener
         
         if thread and thread.isRunning():
             worker.shutdown_requested.emit()
             thread.wait(5000)
             
-        budget = sidebar._budget_slider.value() * 100_000
-        rpt = sidebar._rpt_spin.value()
+        budget = right_panel._budget_slider.value() * 100_000
+        rpt = right_panel._rpt_spin.value()
         engine = SimulationEngine(
             size=80, seed=new_seed, budget=budget, resource_budget_per_turn=rpt
         )
@@ -180,7 +177,17 @@ def main() -> None:
         log_panel._entry_count = 0
                 
         tl_over.update_data(0, 0.0)
-        tr_over.update_data(0.0, 0.0, False)
+        right_panel.update_metrics(0.0, 0.0, False)
+        
+        if auto_start:
+            right_panel._btn_state = "running"
+            right_panel._start_stop_btn.setText("Stop")
+            right_panel._start_stop_btn.setStyleSheet(f"background: {Colors.FIRE_PEAK.name()}; color: white; border: none;")
+        else:
+            right_panel._btn_state = "initial"
+            right_panel._start_stop_btn.setText("Start")
+            right_panel._start_stop_btn.setStyleSheet("")
+            
         sparkline._value_history.clear()
         sparkline._burned_history.clear()
         sparkline.update()
@@ -189,10 +196,9 @@ def main() -> None:
         canvas.update()
         
         try:
-            sidebar.play_clicked.disconnect(worker.start_requested)
-            sidebar.pause_clicked.disconnect(worker.pause_requested)
-            sidebar.step_clicked.disconnect(worker.step_requested)
-            sidebar.speed_changed.disconnect(worker.speed_changed)
+            right_panel.play_clicked.disconnect(worker.start_requested)
+            right_panel.pause_clicked.disconnect(worker.pause_requested)
+            right_panel.speed_changed.disconnect(worker.speed_changed)
             canvas.before_paint.disconnect(listener.process_latest_snapshot)
         except Exception:
             pass
@@ -200,23 +206,25 @@ def main() -> None:
         worker, thread = setup_worker(engine)
         window.attach_worker(worker, thread)
         
-        listener = EngineListener(engine, canvas, tl_over, tr_over, sparkline, log_panel)
+        listener = EngineListener(engine, canvas, tl_over, right_panel, sparkline, log_panel)
         worker.tick_ready.connect(listener.on_tick_ready)
         worker.snapshot_ready.connect(listener.on_snapshot_ready)
         canvas.before_paint.connect(listener.process_latest_snapshot)
         
-        sidebar.play_clicked.connect(worker.start_requested)
-        sidebar.pause_clicked.connect(worker.pause_requested)
-        sidebar.step_clicked.connect(worker.step_requested)
-        sidebar.speed_changed.connect(worker.speed_changed)
+        right_panel.play_clicked.connect(worker.start_requested)
+        right_panel.pause_clicked.connect(worker.pause_requested)
+        right_panel.speed_changed.connect(worker.speed_changed)
         
         thread.start()
+        if auto_start:
+            worker.start_requested.emit()
 
-    sidebar.regen_btn.clicked.connect(lambda: restart_simulation(sidebar.seed))
+    right_panel.restart_clicked.connect(lambda seed: restart_simulation(seed, auto_start=True))
+    right_panel.regen_btn.clicked.connect(lambda: restart_simulation(right_panel.seed, auto_start=False))
 
     # --- Layout panels after window has a real size ---
     def do_initial_layout() -> None:
-        for widget in (sidebar, tl_over, tr_over, sparkline, log_panel):
+        for widget in (right_panel, tl_over, sparkline, log_panel):
             widget.show()
             widget.raise_()
         window._reposition_panels()

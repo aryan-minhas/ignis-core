@@ -159,8 +159,7 @@ class MainWindow(QMainWindow):
 
         # Floating panel references — set by each panel phase when it
         # attaches itself. resizeEvent keeps their geometry in sync.
-        self._sidebar      = None   # Phase G9
-        self._metrics      = None   # Phase G10
+        self._right_panel  = None
         self._decision_log = None   # Phase G11
         self._tl_over      = None
         self._sparkline    = None
@@ -197,12 +196,8 @@ class MainWindow(QMainWindow):
         # Re-parent any existing floating panels
         self.resizeEvent(None)
 
-    def set_sidebar(self, sidebar: QWidget) -> None:
-        self._sidebar = sidebar
-        self._reposition_panels()
-
-    def set_metrics(self, metrics: QWidget) -> None:
-        self._metrics = metrics
+    def set_right_panel(self, panel: QWidget) -> None:
+        self._right_panel = panel
         self._reposition_panels()
 
     def set_decision_log(self, log: QWidget) -> None:
@@ -258,37 +253,28 @@ class MainWindow(QMainWindow):
 
         w = central.width()
         h = central.height()
-        sidebar_w = 0
-
-        # Metrics overlay — top-right corner
-        metrics_bottom = 0
-        if self._metrics is not None:
-            mw = self._metrics.width()
-            mh = self._metrics.height()
-            self._metrics.setGeometry(w - mw - Spacing.MD, Spacing.MD, max(0, mw), max(0, mh))
-            metrics_bottom = self._metrics.y() + mh
+        panel_w = 0
 
         # Top-left overlay
         if self._tl_over is not None:
             self._tl_over.setGeometry(Spacing.MD, Spacing.MD, max(0, self._tl_over.width()), max(0, self._tl_over.height()))
 
-        # Sidebar — right edge, below metrics
-        if self._sidebar is not None:
-            sidebar_actual_w = self._sidebar.width()
-            sidebar_w = sidebar_actual_w
-            sidebar_y = metrics_bottom + Spacing.MD if metrics_bottom > 0 else Spacing.MD
-            self._sidebar.setGeometry(w - sidebar_actual_w - Spacing.MD, sidebar_y, max(0, sidebar_actual_w), max(0, h - sidebar_y - Spacing.MD))
+        # Right Control Panel — right edge
+        if self._right_panel is not None:
+            panel_w = self._right_panel.width()
+            panel_h = self._right_panel.height()
+            self._right_panel.setGeometry(w - panel_w, Spacing.MD, max(0, panel_w), max(0, panel_h))
 
-        # Decision log — bottom, full width minus sidebar
+        # Decision log — bottom, full width minus right panel
         log_h = 0
         if self._decision_log is not None:
             log_h = self._decision_log.height()
-            log_w = w - sidebar_w - (Spacing.MD * 3 if sidebar_w > 0 else Spacing.MD * 2)
+            log_w = w - panel_w - (Spacing.MD * 3 if panel_w > 0 else Spacing.MD * 2)
             self._decision_log.setGeometry(Spacing.MD, h - log_h - Spacing.MD, max(0, log_w), max(0, log_h))
 
         # Sparkline — immediately above the decision log
         if self._sparkline is not None:
-            sw = w - sidebar_w - (Spacing.MD * 3 if sidebar_w > 0 else Spacing.MD * 2)
+            sw = w - panel_w - (Spacing.MD * 3 if panel_w > 0 else Spacing.MD * 2)
             sh = self._sparkline.height()
             sy = h - log_h - sh - Spacing.MD * 2
             self._sparkline.setGeometry(Spacing.MD, sy, max(0, sw), max(0, sh))

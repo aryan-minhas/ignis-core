@@ -164,25 +164,18 @@ class CollapsibleSection(QWidget):
         self._header.setText(f"{arrow}  {self._header.text()[3:]}")
 
 
-class Sidebar(QFrame):
+class RightControlPanel(QFrame):
     """
-    Translucent right-docked control panel. Collapses to a slim icon rail
-    by animating maximumWidth (not visibility, so the animation works).
-
-    Emits signals that main_gui.py connects to the SimulationWorker.
+    Unified right control panel containing metrics and commands.
+    Collapses vertically.
     """
 
-    # Playback signals → wired to SimulationWorker slots
-    play_clicked  = Signal()
-    pause_clicked = Signal()
-    step_clicked  = Signal()
-    speed_changed = Signal(int)    # ms per tick
-
-    # Scenario/resource signals → handled in main_gui.py (restart engine)
-    seed_changed   = Signal(int)
-    size_changed   = Signal(int)
-    budget_changed = Signal(float)
-    rpt_changed    = Signal(int)   # resource_budget_per_turn
+    play_clicked    = Signal()
+    pause_clicked   = Signal()
+    restart_clicked = Signal(int)   # seed
+    speed_changed   = Signal(int)
+    budget_changed  = Signal(float)
+    rpt_changed     = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -191,46 +184,70 @@ class Sidebar(QFrame):
         self.setStyleSheet(_BASE_QSS)
 
         self._expanded = True
-        self._anim: QPropertyAnimation | None = None
+        self._anim = None
+        self._btn_state = "initial" # initial, running, burnout
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(0, Spacing.LG, 0, Spacing.LG)
-        root.setSpacing(Spacing.SM)
+        root.setContentsMargins(0, Spacing.LG, 0, 0)
+        root.setSpacing(0)
 
-        # --- Collapse toggle ---
-        self._collapse_btn = QPushButton("◀")
-        self._collapse_btn.setObjectName("action_btn")
-        self._collapse_btn.setFixedSize(32, 32)
-        self._collapse_btn.setFont(Fonts.ui(11))
+        # =================================================================
+        # HEADER (Always Visible)
+        # =================================================================
+        self._header = QWidget()
+        hl = QVBoxLayout(self._header)
+        hl.setContentsMargins(Spacing.LG, 0, Spacing.LG, Spacing.SM)
+        hl.setSpacing(Spacing.SM)
+
+        # Metrics
+        self._val_saved_title = _label("VALUE SAVED", Fonts.mono(9))
+        self._val_saved_value = _label("$0", Fonts.mono(22, QFont.Weight.Bold))
+        self._val_saved_value.setStyleSheet(f"color: {Colors.DEFEND_NEON.name()};")
+        
+        self._div = _divider()
+        
+        self._cells_burned_title = _label("CELLS BURNED", Fonts.mono(9))
+        self._cells_burned_value = _label("0.0 %", Fonts.mono(22, QFont.Weight.Bold))
+        self._cells_burned_value.setStyleSheet(f"color: {Colors.FIRE_PEAK.name()};")
+
+        hl.addWidget(self._val_saved_title)
+        hl.addWidget(self._val_saved_value)
+        hl.addWidget(self._div)
+        hl.addWidget(self._cells_burned_title)
+        hl.addWidget(self._cells_burned_value)
+        hl.addSpacing(Spacing.MD)
+
+        # Start/Stop Button
+        self._start_stop_btn = QPushButton("Start")
+        self._start_stop_btn.setObjectName("action_btn")
+        self._start_stop_btn.setFont(Fonts.mono(12, QFont.Weight.Bold))
+        self._start_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._start_stop_btn.clicked.connect(self._on_start_stop)
+        hl.addWidget(self._start_stop_btn)
+
+        # Collapse toggle bar
+        self._collapse_btn = QPushButton("v")
+        self._collapse_btn.setObjectName("section_header")
         self._collapse_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._collapse_btn.setFixedHeight(24)
         self._collapse_btn.clicked.connect(self.toggle_collapse)
-        row = QHBoxLayout()
-        row.addStretch()
-        row.addWidget(self._collapse_btn)
-        row.setContentsMargins(0, 0, Spacing.SM, 0)
-        root.addLayout(row)
+        # Center align the v
+        self._collapse_btn.setStyleSheet(f"QPushButton#section_header {{ text-align: center; color: {Colors.TEXT_DIM.name()}; border: none; background: transparent; }} QPushButton#section_header:hover {{ color: {Colors.TEXT_PRIMARY.name()}; }}")
+        hl.addWidget(self._collapse_btn)
 
-        # --- Playback section ---
-        play_section = CollapsibleSection("Playback")
+        root.addWidget(self._header)
 
-        self._play_btn  = QPushButton("▶  Play")
-        self._play_btn.setObjectName("action_btn")
-        self._play_btn.setFont(Fonts.mono(12))
-        self._play_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._play_btn.clicked.connect(self._on_play)
+        # =================================================================
+        # BODY (Collapsible)
+        # =================================================================
+        self._body = QWidget()
+        bl = QVBoxLayout(self._body)
+        bl.setContentsMargins(Spacing.LG, Spacing.SM, Spacing.LG, Spacing.LG)
+        bl.setSpacing(Spacing.LG)
 
-        self._pause_btn = QPushButton("⏸  Pause")
-        self._pause_btn.setObjectName("action_btn")
-        self._pause_btn.setFont(Fonts.mono(12))
-        self._pause_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._pause_btn.clicked.connect(self.pause_clicked)
-
-        self._step_btn  = QPushButton("⏭  Step")
-        self._step_btn.setObjectName("action_btn")
-        self._step_btn.setFont(Fonts.mono(12))
-        self._step_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._step_btn.clicked.connect(self.step_clicked)
-
+        # --- Speed ---
+        speed_sec = QVBoxLayout()
+        speed_sec.setSpacing(Spacing.SM)
         speed_row = QWidget()
         sr_layout = QHBoxLayout(speed_row)
         sr_layout.setContentsMargins(0, 0, 0, 0)
@@ -241,21 +258,17 @@ class Sidebar(QFrame):
         self._speed_slider.setRange(50, 1500)
         self._speed_slider.setValue(400)
         self._speed_slider.valueChanged.connect(self._on_speed_changed)
-        sr_layout.addWidget(_label("Speed"))
+        sr_layout.addWidget(_label("SPEED", Fonts.ui(9, QFont.Weight.Bold)))
         sr_layout.addWidget(self._speed_slider)
         sr_layout.addWidget(self._speed_label)
+        speed_sec.addWidget(speed_row)
+        bl.addLayout(speed_sec)
 
-        play_section.add_widget(self._play_btn)
-        play_section.add_widget(self._pause_btn)
-        play_section.add_widget(self._step_btn)
-        play_section.add_widget(_divider())
-        play_section.add_widget(speed_row)
-        root.addWidget(play_section)
-
-        # --- Scenario section (collapsed by default) ---
-        scenario_section = CollapsibleSection("Scenario")
-        scenario_section._header.setChecked(False)
-
+        # --- Scenario ---
+        scenario_sec = QVBoxLayout()
+        scenario_sec.setSpacing(Spacing.SM)
+        scenario_sec.addWidget(_label("SCENARIO", Fonts.ui(9, QFont.Weight.Bold)))
+        
         seed_row = QWidget()
         seed_l   = QHBoxLayout(seed_row)
         seed_l.setContentsMargins(0, 0, 0, 0)
@@ -263,22 +276,21 @@ class Sidebar(QFrame):
         self._seed_spin.setRange(0, 99999)
         self._seed_spin.setValue(42)
         self._seed_spin.setFont(Fonts.mono(11))
-        self._seed_spin.valueChanged.connect(self.seed_changed)
         seed_l.addWidget(_label("Seed"))
         seed_l.addWidget(self._seed_spin)
+        scenario_sec.addWidget(seed_row)
 
         self._regen_btn = QPushButton("↺  Regenerate")
         self._regen_btn.setObjectName("action_btn")
         self._regen_btn.setFont(Fonts.ui(11))
         self._regen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        scenario_sec.addWidget(self._regen_btn)
+        bl.addLayout(scenario_sec)
 
-        scenario_section.add_widget(seed_row)
-        scenario_section.add_widget(self._regen_btn)
-        root.addWidget(scenario_section)
-
-        # --- Resource section (collapsed by default) ---
-        resource_section = CollapsibleSection("Resources")
-        resource_section._header.setChecked(False)
+        # --- Resources ---
+        res_sec = QVBoxLayout()
+        res_sec.setSpacing(Spacing.SM)
+        res_sec.addWidget(_label("RESOURCES", Fonts.ui(9, QFont.Weight.Bold)))
 
         budget_row = QWidget()
         br_layout  = QHBoxLayout(budget_row)
@@ -287,11 +299,13 @@ class Sidebar(QFrame):
         self._budget_label.setObjectName("value_label")
         self._budget_label.setFont(Fonts.mono(11))
         self._budget_slider = QSlider(Qt.Orientation.Horizontal)
-        self._budget_slider.setRange(1, 100)      # 1–100 × $100k
+        self._budget_slider.setRange(1, 100)
         self._budget_slider.setValue(50)
         self._budget_slider.valueChanged.connect(self._on_budget_changed)
         br_layout.addWidget(_label("Budget"))
         br_layout.addWidget(self._budget_slider)
+        res_sec.addWidget(budget_row)
+        res_sec.addWidget(self._budget_label)
 
         rpt_row = QWidget()
         rpt_l   = QHBoxLayout(rpt_row)
@@ -303,47 +317,88 @@ class Sidebar(QFrame):
         self._rpt_spin.valueChanged.connect(self.rpt_changed)
         rpt_l.addWidget(_label("Res/turn"))
         rpt_l.addWidget(self._rpt_spin)
+        res_sec.addWidget(rpt_row)
+        bl.addLayout(res_sec)
 
-        resource_section.add_widget(budget_row)
-        resource_section.add_widget(self._budget_label)
-        resource_section.add_widget(rpt_row)
-        root.addWidget(resource_section)
+        bl.addStretch()
 
-        root.addStretch()
-
-        # Version stamp at the bottom
+        # Version stamp
         ver = _label("IGNISCORE v1.0", Fonts.mono(9))
         ver.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(ver)
+        bl.addWidget(ver)
 
-    # ------------------------------------------------------------------
-    # Expand / collapse animation
-    # ------------------------------------------------------------------
+        root.addWidget(self._body)
+        
+        # Save full body height hint for animation
+        self._body.setMaximumHeight(16777215)
+        self._body_full_height = self._body.sizeHint().height()
+
+    def update_metrics(self, value_saved: float, burned_pct: float, is_burnout: bool = False) -> None:
+        if is_burnout:
+            self._val_saved_title.setText("BURNOUT REACHED")
+            self._val_saved_value.setText(f"{burned_pct:.1f}% burned\nSimulation complete.")
+            self._val_saved_value.setFont(Fonts.mono(11))
+            self._val_saved_value.setStyleSheet(f"color: {Colors.TEXT_DIM.name()};")
+            
+            self._div.hide()
+            self._cells_burned_title.hide()
+            self._cells_burned_value.hide()
+            
+            if self._btn_state == "running":
+                self._btn_state = "burnout"
+                self._start_stop_btn.setText("Start")
+                self._start_stop_btn.setStyleSheet("")
+        else:
+            self._val_saved_title.setText("VALUE SAVED")
+            self._val_saved_value.setText(f"${value_saved:,.0f}")
+            self._val_saved_value.setFont(Fonts.mono(22, QFont.Weight.Bold))
+            self._val_saved_value.setStyleSheet(f"color: {Colors.DEFEND_NEON.name()};")
+            
+            self._div.show()
+            self._cells_burned_title.show()
+            self._cells_burned_value.setText(f"{burned_pct:.1f} %")
+            self._cells_burned_value.show()
 
     def toggle_collapse(self) -> None:
-        target = _COLLAPSED_WIDTH if self._expanded else _EXPANDED_WIDTH
         self._expanded = not self._expanded
-        self._collapse_btn.setText("▶" if not self._expanded else "◀")
+        self._collapse_btn.setText("v" if self._expanded else "^")
 
         if self._anim:
             self._anim.stop()
 
-        self._anim = QPropertyAnimation(self, b"maximumWidth", self)
+        from PySide6.QtCore import QPropertyAnimation
+        self._anim = QPropertyAnimation(self._body, b"maximumHeight", self)
         self._anim.setDuration(Motion.PANEL_SLIDE.duration_ms)
         self._anim.setEasingCurve(Motion.PANEL_SLIDE.easing)
-        self._anim.setStartValue(self.width())
+        self._anim.setStartValue(self._body.height())
+        target = self._body_full_height if self._expanded else 0
         self._anim.setEndValue(target)
-        self._anim.valueChanged.connect(
-            lambda _: self.window()._reposition_panels() if hasattr(self.window(), "_reposition_panels") else None
-        )
+        
+        def _on_step(v):
+            self.adjustSize()
+            if hasattr(self.window(), "_reposition_panels"):
+                self.window()._reposition_panels()
+                
+        self._anim.valueChanged.connect(_on_step)
         self._anim.start()
 
-    # ------------------------------------------------------------------
-    # Internal slot handlers
-    # ------------------------------------------------------------------
-
-    def _on_play(self) -> None:
-        self.play_clicked.emit()
+    def _on_start_stop(self) -> None:
+        if self._btn_state == "initial":
+            self._btn_state = "running"
+            self._start_stop_btn.setText("Stop")
+            self._start_stop_btn.setStyleSheet(f"background: {Colors.FIRE_PEAK.name()}; color: white; border: none;")
+            self.play_clicked.emit()
+        elif self._btn_state == "running":
+            self._btn_state = "initial"
+            self._start_stop_btn.setText("Start")
+            self._start_stop_btn.setStyleSheet("")
+            self.pause_clicked.emit()
+        elif self._btn_state == "burnout":
+            # Just transition to initial visually, restart_clicked handles logic
+            self._btn_state = "initial"
+            self._start_stop_btn.setText("Start")
+            self._start_stop_btn.setStyleSheet("")
+            self.restart_clicked.emit(self.seed)
 
     def _on_speed_changed(self, value: int) -> None:
         self._speed_label.setText(f"{value}ms")
@@ -354,10 +409,6 @@ class Sidebar(QFrame):
         self._budget_label.setText(f"${dollars:,.0f}")
         self.budget_changed.emit(float(dollars))
 
-    # ------------------------------------------------------------------
-    # Public accessors for main_gui.py wiring
-    # ------------------------------------------------------------------
-
     @property
     def regen_btn(self) -> QPushButton:
         return self._regen_btn
@@ -365,3 +416,4 @@ class Sidebar(QFrame):
     @property
     def seed(self) -> int:
         return self._seed_spin.value()
+

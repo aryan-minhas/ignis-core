@@ -82,75 +82,7 @@ class TopLeftOverlay(QWidget):
         p.end()
 
 
-class TopRightOverlay(QWidget):
-    """Value saved and burned percentage readout — top-right corner."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFixedSize(240, 110)
-        self._value_saved = 0.0
-        self._burned_pct  = 0.0
-        self._is_burnout  = False
-
-    def update_data(self, value_saved: float, burned_pct: float, is_burnout: bool = False) -> None:
-        self._value_saved = value_saved
-        self._burned_pct  = burned_pct
-        self._is_burnout  = is_burnout
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-        p.fillRect(self.rect(), _panel_bg())
-
-        # Right accent bar
-        accent = QColor(Colors.DEFEND_NEON) if not self._is_burnout else QColor(Colors.LINE_STRUCTURAL)
-        accent.setAlphaF(0.7)
-        p.fillRect(self.width() - 2, 0, 2, self.height(), accent)
-
-        import math
-        bp_val = 0.0 if math.isnan(self._burned_pct) else self._burned_pct
-
-        if self._is_burnout:
-            p.setFont(Fonts.mono(10, weight=QFont.Weight.Bold))
-            p.setPen(Colors.TEXT_PRIMARY)
-            p.drawText(QRectF(Spacing.MD, 12, self.width() - 24, 20),
-                       Qt.AlignmentFlag.AlignLeft, "BURNOUT REACHED")
-            
-            p.setFont(Fonts.mono(9))
-            p.setPen(Colors.TEXT_DIM)
-            p.drawText(QRectF(Spacing.MD, 36, self.width() - 24, 60),
-                       Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
-                       f"{bp_val:.1f}% burned\nSimulation complete.")
-            p.end()
-            return
-
-        rows = [
-            ("VALUE SAVED",   f"${self._value_saved:>12,.0f}", Colors.DEFEND_NEON),
-            ("CELLS BURNED",  f"{bp_val:>10.1f} %",  Colors.FIRE_PEAK),
-        ]
-
-        y_offset = 12
-        for label, value, color in rows:
-            p.setFont(Fonts.mono(9))
-            p.setPen(Colors.TEXT_DIM)
-            p.drawText(QRectF(Spacing.MD, y_offset, self.width() - 24, 14),
-                       Qt.AlignmentFlag.AlignLeft, label)
-            y_offset += 14
-
-            p.setFont(Fonts.mono(22, weight=QFont.Weight.Bold))
-            p.setPen(color)
-            p.drawText(QRectF(Spacing.MD, y_offset, self.width() - 24, 26),
-                       Qt.AlignmentFlag.AlignLeft, value)
-            y_offset += 30
-
-            if label != rows[-1][0]:
-                line_color = QColor(Colors.LINE_STRUCTURAL)
-                p.fillRect(Spacing.MD, y_offset, self.width() - 24, 1, line_color)
-                y_offset += 8
-
-        p.end()
 
 
 class SparklinePanel(QWidget):
