@@ -17,6 +17,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     Signal,
+    QTimer,
 )
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -100,6 +101,7 @@ class LogEntry(QFrame):
         lbl = QLabel(text)
         lbl.setFont(Fonts.mono(10))
         lbl.setWordWrap(True)
+        lbl.setStyleSheet(f"color: {Colors.TEXT_PRIMARY.name()};")
         p = lbl.palette()
         p.setColor(lbl.foregroundRole(), Colors.TEXT_PRIMARY)
         lbl.setPalette(p)
@@ -187,7 +189,7 @@ class DecisionLog(QFrame):
             self._entry_count += 1
 
         if not self._user_scrolled:
-            self._scroll_to_bottom()
+            QTimer.singleShot(0, self._scroll_to_bottom)
 
     def _scroll_to_bottom(self) -> None:
         sb = self._scroll.verticalScrollBar()

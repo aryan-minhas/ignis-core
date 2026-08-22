@@ -333,6 +333,9 @@ class Sidebar(QFrame):
         self._anim.setEasingCurve(Motion.PANEL_SLIDE.easing)
         self._anim.setStartValue(self.width())
         self._anim.setEndValue(target)
+        self._anim.valueChanged.connect(
+            lambda _: self.window()._reposition_panels() if hasattr(self.window(), "_reposition_panels") else None
+        )
         self._anim.start()
 
     # ------------------------------------------------------------------

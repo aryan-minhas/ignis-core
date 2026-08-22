@@ -160,6 +160,60 @@ def main() -> None:
     sidebar.step_clicked.connect(worker.step_requested)
     sidebar.speed_changed.connect(worker.speed_changed)
 
+    def restart_simulation(new_seed: int) -> None:
+        nonlocal engine, worker, thread, listener
+        
+        if thread and thread.isRunning():
+            worker.shutdown_requested.emit()
+            thread.wait(5000)
+            
+        budget = sidebar._budget_slider.value() * 100_000
+        rpt = sidebar._rpt_spin.value()
+        engine = SimulationEngine(
+            size=80, seed=new_seed, budget=budget, resource_budget_per_turn=rpt
+        )
+        
+        while log_panel._entries_layout.count() > 1:
+            item = log_panel._entries_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        log_panel._entry_count = 0
+                
+        tl_over.update_data(0, 0.0)
+        tr_over.update_data(0.0, 0.0, False)
+        sparkline._value_history.clear()
+        sparkline._burned_history.clear()
+        sparkline.update()
+        
+        canvas.init_terrain(engine.grid)
+        canvas.update()
+        
+        try:
+            sidebar.play_clicked.disconnect(worker.start_requested)
+            sidebar.pause_clicked.disconnect(worker.pause_requested)
+            sidebar.step_clicked.disconnect(worker.step_requested)
+            sidebar.speed_changed.disconnect(worker.speed_changed)
+            canvas.before_paint.disconnect(listener.process_latest_snapshot)
+        except Exception:
+            pass
+            
+        worker, thread = setup_worker(engine)
+        window.attach_worker(worker, thread)
+        
+        listener = EngineListener(engine, canvas, tl_over, tr_over, sparkline, log_panel)
+        worker.tick_ready.connect(listener.on_tick_ready)
+        worker.snapshot_ready.connect(listener.on_snapshot_ready)
+        canvas.before_paint.connect(listener.process_latest_snapshot)
+        
+        sidebar.play_clicked.connect(worker.start_requested)
+        sidebar.pause_clicked.connect(worker.pause_requested)
+        sidebar.step_clicked.connect(worker.step_requested)
+        sidebar.speed_changed.connect(worker.speed_changed)
+        
+        thread.start()
+
+    sidebar.regen_btn.clicked.connect(lambda: restart_simulation(sidebar.seed))
+
     # --- Layout panels after window has a real size ---
     def do_initial_layout() -> None:
         for widget in (sidebar, tl_over, tr_over, sparkline, log_panel):
