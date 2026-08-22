@@ -97,6 +97,7 @@ class SimulationEngine:
 
         self.grid = generate_terrain(size, seed)
         self.wind: WindState = generate_wind(seed)
+        self.base_wind_angle = self.wind.direction_deg
         self.properties: list[Property] = generate_properties(self.grid, count=20, seed=seed)
 
         # Mark properties on the grid
@@ -120,6 +121,12 @@ class SimulationEngine:
 
     def step(self) -> TickResult:
         self.tick += 1
+        
+        # Inject organic wind drift
+        import math
+        drift = math.sin(self.tick * 0.1) * 15.0
+        self.wind.direction_deg = (self.base_wind_angle + drift) % 360.0
+
         log: list[str] = []
         newly_burned_coords: list[tuple[int, int]] = []
         defended_this_tick: list[tuple[int, int]] = []

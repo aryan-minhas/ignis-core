@@ -21,9 +21,8 @@ class TelemetryPanel(QWidget):
         self._scale = scale
         self.update()
 
-    def update_wind(self, angle: float, speed: float) -> None:
-        self._wind_angle = angle
-        self._wind_speed = speed
+    def update_wind(self, angle_degrees: float) -> None:
+        self._wind_angle = angle_degrees
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -92,12 +91,16 @@ class TelemetryPanel(QWidget):
         nx = cx + math.cos(rad) * r
         ny = cy + math.sin(rad) * r
         
-        pen = QPen(QColor(Colors.FIREBREAK_CYAN), 2)
+        pen = QPen(QColor(Colors.FIREBREAK_CYAN), 3) # Thick, bright Cyan pen
         p.setPen(pen)
         p.drawLine(cx, cy, nx, ny)
 
         # Needle head
         p.setBrush(QBrush(QColor(Colors.FIREBREAK_CYAN)))
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(nx - 3, ny - 3, 6, 6)
+
+        # Distinct pivot dot at dead center
+        p.drawEllipse(cx - 3, cy - 3, 6, 6)
 
         p.end()

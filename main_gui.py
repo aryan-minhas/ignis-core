@@ -102,7 +102,7 @@ class EngineListener(QObject):
             snapshot.total_value_saved, snapshot.total_burned_pct
         )
         if snapshot.wind:
-            self._telemetry.update_wind(snapshot.wind.direction_deg, snapshot.wind.speed)
+            self._telemetry.update_wind(snapshot.wind.direction_deg)
 
 
 def main() -> None:
