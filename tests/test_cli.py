@@ -76,11 +76,10 @@ def test_cmd_run_legend_count_matches_ascii_every():
     )
     out = capture(cmd_run, args)
     
-    # For size=15, seed=1, we know empirically burnout happens at tick 10.
-    # The renders will happen at ticks: 10 (burnout final render).
-    # If burnout happened at tick 25, renders would be: 10, 20, 25(burnout).
+    # For size=15, seed=1, we know empirically burnout happens at tick 29 with corrected physics.
+    # The renders will happen at ticks: 10, 20, 29 (burnout final render).
     # Formula for expected renders: (burnout_tick - 1) // every + 1
-    burnout_tick = 10 
+    burnout_tick = 29 
     expected_renders = (min(ticks, burnout_tick) - 1) // every + 1
     
     assert out.count("Legend:") == expected_renders, (

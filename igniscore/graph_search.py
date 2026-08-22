@@ -83,6 +83,8 @@ def compute_arrival_times(
                 nx, ny = x + dx, y + dy
                 if not (0 <= nx < size_x and 0 <= ny < size_y):
                     continue
+                if grid[nx][ny].state == "defended":
+                    continue
 
                 w = edge_weight(grid[x][y], grid[nx][ny], wind)
                 new_dist = d + w

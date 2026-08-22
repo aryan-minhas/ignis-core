@@ -179,8 +179,9 @@ class SimulationEngine:
         if current_ignitions:
             arrival = compute_arrival_times(self.grid, current_ignitions, self.wind)
             for (x, y), t in arrival.items():
-                if self.grid[x][y].arrival_time is None or t < self.grid[x][y].arrival_time:
-                    self.grid[x][y].arrival_time = t
+                abs_t = self.tick + t
+                if self.grid[x][y].arrival_time is None or abs_t < self.grid[x][y].arrival_time:
+                    self.grid[x][y].arrival_time = abs_t
 
         # Advance cell states: unburned cells whose arrival_time <= tick become burning
         for x, y in active_cells:
