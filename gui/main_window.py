@@ -28,8 +28,10 @@ MIN_HEIGHT = 800
 
 class BootOverlay(QWidget):
     """
-    Translucent full-window overlay that plays the terminal-style boot
-    sequence. Fades out after the last boot line, then deletes itself.
+    Cinematic two-stage startup sequence.
+    Stage 1: Progress bar loading.
+    Stage 2: Centered terminal boot sequence.
+    Stage 3: Fade out to reveal map.
     """
 
     _BOOT_LINES = [
@@ -43,75 +45,242 @@ class BootOverlay(QWidget):
         "SIMULATION READY",
     ]
 
+    from PySide6.QtCore import Property
+    def get_opacity(self) -> float:
+        return self._global_opacity
+        
+    def set_opacity(self, value: float) -> None:
+        self._global_opacity = value
+        self.update()
+        
+    overlayOpacity = Property(float, get_opacity, set_opacity)
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        # Block mouse events from reaching UI underneath
         self.setGeometry(parent.rect())
 
-        self._line_opacities = [0.0] * len(self._BOOT_LINES)
+        self._state = 1
         self._global_opacity = 1.0
+        self._fading = False
 
-        import time
+        import time, random
         self._start_time = time.perf_counter()
+        self._stage2_start = 0.0
+
+        # Pre-generate faint terrain background
+        self._bg_grid_size = 40
+        self._bg_cells = []
+        for x in range(self._bg_grid_size):
+            for y in range(self._bg_grid_size):
+                if random.random() < 0.15: # 15% filled
+                    self._bg_cells.append((x, y))
+
+        from PySide6.QtGui import QPainterPath
+        self._topo_paths = []
+        for _ in range(6):
+            path = QPainterPath()
+            start_y = random.uniform(0.1, 0.9)
+            path.moveTo(0, start_y)
+            path.cubicTo(
+                random.uniform(0.2, 0.4), start_y + random.uniform(-0.3, 0.3),
+                random.uniform(0.6, 0.8), start_y + random.uniform(-0.3, 0.3),
+                1.0, start_y + random.uniform(-0.2, 0.2)
+            )
+            self._topo_paths.append(path)
 
         self._timer = QTimer(self)
         self._timer.setInterval(16)
-        self._timer.timeout.connect(self.update)
+        self._timer.timeout.connect(self._on_tick)
         self._timer.start()
+
+    def _on_tick(self) -> None:
+        if self._state < 3:
+            self.raise_() # Force overlay to top, blocking panels raised by main_gui
+        self.update()
+        
+    def _on_fade_finished(self) -> None:
+        self._timer.stop()
+        self.deleteLater()
 
     def paintEvent(self, event) -> None:
         import time
-        from PySide6.QtGui import QPainter, QColor
-        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPainter, QColor, QPen, QFont, QFontMetrics
+        from PySide6.QtCore import QRectF, Qt, QPropertyAnimation
+        from gui.design_tokens import Motion
         
         now = time.perf_counter()
         elapsed = (now - self._start_time) * 1000
-
-        delay = 200
-        stagger = 150
-        from gui.design_tokens import Motion
-        fade_duration = Motion.BOOT_LINE_IN.duration_ms
-
-        for i in range(len(self._BOOT_LINES)):
-            start = delay + i * stagger
-            if elapsed < start:
-                self._line_opacities[i] = 0.0
-            elif elapsed > start + fade_duration:
-                self._line_opacities[i] = 1.0
-            else:
-                self._line_opacities[i] = (elapsed - start) / fade_duration
-
-        fade_out_start = delay + len(self._BOOT_LINES) * stagger + 400
-        fade_out_duration = 500
-
-        if elapsed > fade_out_start:
-            if elapsed > fade_out_start + fade_out_duration:
-                self._global_opacity = 0.0
-                self._timer.stop()
-                self.deleteLater()
-                return
-            else:
-                self._global_opacity = 1.0 - ((elapsed - fade_out_start) / fade_out_duration)
 
         p = QPainter(self)
         if not p.isActive():
             return
             
         try:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setOpacity(self._global_opacity)
-            p.fillRect(self.rect(), Colors.BG_BASE)
+            
+            w, h = self.width(), self.height()
+            scale = max(1.0, w / 1280.0)
 
-            p.setFont(Fonts.mono(13))
-            y_offset = Spacing.XL * 2
+            # Global Background
+            p.fillRect(self.rect(), QColor("#060B08"))
+            
+            p.save()
+            p.setOpacity(self._global_opacity)
+            
+            cell_w = w / self._bg_grid_size
+            cell_h = h / self._bg_grid_size
+            
+            # Grid cells and lines
+            p.setPen(QPen(QColor("#0A140F"), 1, Qt.PenStyle.SolidLine))
+            p.setBrush(QColor("#0A140F"))
+            for i in range(self._bg_grid_size + 1):
+                p.drawLine(int(i * cell_w), 0, int(i * cell_w), h)
+                p.drawLine(0, int(i * cell_h), w, int(i * cell_h))
+                
+            for cx, cy in self._bg_cells:
+                p.drawRect(QRectF(cx * cell_w, cy * cell_h, cell_w, cell_h))
+                
+            # Topography lines
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(34, 232, 255, 30), 1))
+            from PySide6.QtGui import QTransform
+            t = QTransform()
+            t.scale(w, h)
+            for norm_path in self._topo_paths:
+                p.drawPath(t.map(norm_path))
+                
+            p.restore()
 
-            for i, line in enumerate(self._BOOT_LINES):
-                op = self._line_opacities[i]
-                if op > 0:
-                    c = QColor(Colors.TEXT_PRIMARY)
-                    c.setAlphaF(op)
-                    p.setPen(c)
-                    p.drawText(QRectF(Spacing.XL * 2, y_offset, self.width(), 30), Qt.AlignmentFlag.AlignLeft, line)
-                y_offset += 30 + Spacing.SM
+            if self._state == 1:
+                # Stage 1: Loading Bar
+                duration = 2800 # 2.8s to load (well-paced)
+                progress = min(1.0, elapsed / duration)
+                
+                # Title: IGNIS (Inter font, massive, letter spacing)
+                font_title = Fonts.ui(int(60 * scale), weight=QFont.Weight.Bold)
+                font_title.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 15 * scale)
+                p.setFont(font_title)
+                p.setPen(QColor(255, 255, 255))
+                title_y = h/2 - int(40 * scale)
+                p.drawText(QRectF(0, title_y - int(60 * scale), w, int(80 * scale)), Qt.AlignmentFlag.AlignCenter, "IGNIS")
+                
+                # Subtitle: WILDFIRE PROPAGATION & TERRAIN INTELLIGENCE
+                font_sub = Fonts.ui(int(14 * scale), weight=QFont.Weight.Medium)
+                font_sub.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2 * scale)
+                p.setFont(font_sub)
+                p.setPen(Colors.TEXT_DIM)
+                p.drawText(QRectF(0, title_y + int(10 * scale), w, int(30 * scale)), Qt.AlignmentFlag.AlignCenter, "WILDFIRE PROPAGATION & TERRAIN INTELLIGENCE")
+
+                # New Solid + Dot Matrix Loading Bar
+                bar_w = int(400 * scale)
+                bar_h = int(18 * scale)
+                
+                bx = w/2 - bar_w/2
+                by = title_y + int(60 * scale)
+                
+                # Draw Bracket Outlines [ ]
+                bracket_w = int(8 * scale)
+                bracket_color = Colors.TEXT_PRIMARY
+                p.setPen(QPen(bracket_color, max(2, int(3*scale))))
+                
+                # Left bracket [
+                p.drawLine(int(bx - bracket_w), int(by), int(bx - bracket_w), int(by + bar_h))
+                p.drawLine(int(bx - bracket_w), int(by), int(bx - bracket_w + bracket_w), int(by))
+                p.drawLine(int(bx - bracket_w), int(by + bar_h), int(bx - bracket_w + bracket_w), int(by + bar_h))
+                
+                # Right bracket ]
+                rx = bx + bar_w + bracket_w
+                p.drawLine(int(rx), int(by), int(rx), int(by + bar_h))
+                p.drawLine(int(rx), int(by), int(rx - bracket_w), int(by))
+                p.drawLine(int(rx), int(by + bar_h), int(rx - bracket_w), int(by + bar_h))
+                
+                # Active Solid Fill
+                active_w = int(bar_w * progress)
+                if active_w > 0:
+                    p.fillRect(QRectF(bx, by, active_w, bar_h), bracket_color)
+                    
+                # Inactive Dot Pattern (Checkerboard)
+                if progress < 1.0:
+                    dot_size = max(1, int(2 * scale))
+                    dot_spacing = max(2, int(5 * scale))
+                    
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(bracket_color))
+                    
+                    num_cols = int(bar_w / dot_spacing) + 1
+                    num_rows = int(bar_h / dot_spacing) + 1
+                    
+                    for col in range(num_cols):
+                        dot_x = bx + col * dot_spacing
+                        if dot_x < bx + active_w:
+                            continue
+                        if dot_x + dot_size > bx + bar_w:
+                            continue
+                            
+                        for row in range(num_rows):
+                            dot_y = by + row * dot_spacing
+                            if dot_y + dot_size > by + bar_h:
+                                continue
+                                
+                            if (col + row) % 2 == 0:
+                                p.drawRect(QRectF(dot_x, dot_y, dot_size, dot_size))
+
+                if progress >= 1.0:
+                    if self._stage2_start == 0.0:
+                        self._stage2_start = elapsed + 300 # Wait 300ms before switching
+                    elif elapsed > self._stage2_start:
+                        self._state = 2
+                        self._stage2_start = elapsed
+
+            elif self._state >= 2:
+                # Stage 2: Centered Terminal Boot Sequence
+                # (Background is already drawn globally)
+                
+                stage2_elapsed = elapsed - self._stage2_start
+                stagger = 150
+                fade_duration = Motion.BOOT_LINE_IN.duration_ms
+                
+                font_size = int(14 * scale)
+                line_height = int(30 * scale)
+                total_height = len(self._BOOT_LINES) * line_height
+                y_offset = h/2 - total_height/2
+
+                # Must use JetBrains Mono for terminal text
+                p.setFont(Fonts.mono(font_size))
+                
+                all_done = True
+                for i, line in enumerate(self._BOOT_LINES):
+                    start = i * stagger
+                    op = 0.0
+                    if stage2_elapsed > start + fade_duration:
+                        op = 1.0
+                    elif stage2_elapsed > start:
+                        op = (stage2_elapsed - start) / fade_duration
+                        all_done = False
+                    else:
+                        all_done = False
+                        
+                    if op > 0:
+                        c = QColor(Colors.TEXT_PRIMARY)
+                        c.setAlphaF(op)
+                        p.setPen(c)
+                        p.drawText(QRectF(0, y_offset, w, line_height), Qt.AlignmentFlag.AlignCenter, line)
+                    
+                    y_offset += line_height
+
+                if all_done and not self._fading:
+                    self._fading = True
+                    self._state = 3
+                    
+                    self._anim = QPropertyAnimation(self, b"overlayOpacity")
+                    self._anim.setDuration(800) # Smooth 800ms reveal
+                    self._anim.setStartValue(1.0)
+                    self._anim.setEndValue(0.0)
+                    self._anim.finished.connect(self._on_fade_finished)
+                    self._anim.start()
+
         finally:
             p.end()
 
