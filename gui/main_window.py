@@ -55,13 +55,23 @@ class BootOverlay(QWidget):
         
     overlayOpacity = Property(float, get_opacity, set_opacity)
 
+    def get_intro_opacity(self) -> float:
+        return self._intro_opacity
+        
+    def set_intro_opacity(self, value: float) -> None:
+        self._intro_opacity = value
+        self.update()
+        
+    introOpacity = Property(float, get_intro_opacity, set_intro_opacity)
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         # Block mouse events from reaching UI underneath
         self.setGeometry(parent.rect())
 
-        self._state = 1
+        self._state = 0
         self._global_opacity = 1.0
+        self._intro_opacity = 0.0
         self._fading = False
 
         import time, random
@@ -94,6 +104,20 @@ class BootOverlay(QWidget):
         self._timer.timeout.connect(self._on_tick)
         self._timer.start()
 
+        # Start the intro fade-in
+        from PySide6.QtCore import QPropertyAnimation
+        self._intro_anim = QPropertyAnimation(self, b"introOpacity")
+        self._intro_anim.setDuration(3500)
+        self._intro_anim.setStartValue(0.0)
+        self._intro_anim.setEndValue(1.0)
+        self._intro_anim.finished.connect(self._start_loading)
+        self._intro_anim.start()
+
+    def _start_loading(self) -> None:
+        import time
+        self._state = 1
+        self._start_time = time.perf_counter()
+
     def _on_tick(self) -> None:
         if self._state < 3:
             self.raise_() # Force overlay to top, blocking panels raised by main_gui
@@ -118,16 +142,22 @@ class BootOverlay(QWidget):
             
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.setOpacity(self._global_opacity)
             
             w, h = self.width(), self.height()
             scale = max(1.0, w / 1280.0)
 
-            # Global Background
-            p.fillRect(self.rect(), QColor("#060B08"))
+            # Global Base Background (blocks the UI underneath at all times)
+            p.fillRect(self.rect(), Colors.BG_BASE)
             
             p.save()
-            p.setOpacity(self._global_opacity)
+            # Apply fade opacity for the overlay contents
+            if self._state == 0:
+                p.setOpacity(self._intro_opacity)
+            else:
+                p.setOpacity(self._global_opacity)
+                
+            # Draw the darker overlay background
+            p.fillRect(self.rect(), QColor("#060B08"))
             
             cell_w = w / self._bg_grid_size
             cell_h = h / self._bg_grid_size
